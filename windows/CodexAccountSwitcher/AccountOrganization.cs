@@ -49,7 +49,7 @@ public sealed partial class MainWindow
         var badges = new WrapPanel();
         var group = (State.Groups ?? []).FirstOrDefault(g => g.Id == profile.GroupID);
         var labels = (State.Tags ?? []).Where(t => (profile.TagIDs ?? []).Contains(t.Id)).Select(t => t.Name).ToList();
-        if (group != null) labels.Insert(0, O("organization_group", "分组：", "Group: ") + group.Name);
+        if (group != null) labels.Insert(0, O("organization_group_prefix", "分组：", "Group: ") + group.Name);
         foreach (var label in labels) badges.Children.Add(new Border { CornerRadius = new CornerRadius(3), Background = B("Hover"),
             Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 3, 4, 0), Child = Text(label, 10.5, muted: true) });
         if (labels.Count > 0) details.Children.Add(badges);
@@ -107,7 +107,7 @@ public sealed partial class MainWindow
             var all = new CheckBox { Content = O("organization_match_all_selected_tags", "包含全部选中标签", "Match all selected tags"), IsChecked = query.MatchAll };
             all.Click += (_, _) => { query.MatchAll = all.IsChecked == true; QueryChanged(); };
             panel.Children.Add(all);
-            var sort = new ComboBox { ItemsSource = new[] { O("organization_manual_order", "手动顺序", "Manual order"), O("organization_name", "名称升序", "Name"), O("organization_recently_used", "最近使用优先", "Recently used"), O("organization_weekly_remaining_high_to_low", "周剩余额度从高到低", "Weekly remaining (high to low)") }, SelectedIndex = (int)query.Sort, Margin = new Thickness(0, 6, 0, 6) };
+            var sort = new ComboBox { ItemsSource = new[] { O("organization_manual_order", "手动顺序", "Manual order"), O("organization_name_ascending", "名称升序", "Name"), O("organization_recently_used", "最近使用优先", "Recently used"), O("organization_weekly_remaining_high_to_low", "周剩余额度从高到低", "Weekly remaining (high to low)") }, SelectedIndex = (int)query.Sort, Margin = new Thickness(0, 6, 0, 6) };
             AutomationProperties.SetName(sort, O("organization_sort", "排序", "Sort")); activeComboBoxes.Add(sort);
             sort.SelectionChanged += (_, _) => { query.Sort = (AccountSort)sort.SelectedIndex; QueryChanged(false); };
             panel.Children.Add(sort);
