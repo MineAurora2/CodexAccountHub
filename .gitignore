@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+.env
+env.txt
+.venv/
+.secrets/
+windows/**/bin/
+windows/**/obj/
+windows/artifacts/
+site/updates/
+*.log
