@@ -43,7 +43,7 @@ internal static class Program
             }
             foreach (var variant in new[] { "light", "dark" }) {
                 foreach (var size in new[] { 16, 20, 24, 32, 40, 48, 64 }) {
-                    var uri = new Uri($"pack://application:,,,/Codex-Account-Switcher-windows-x64;component/tray-{variant}.ico");
+                    var uri = new Uri($"pack://application:,,,/CodexAccountHub-windows-x64;component/tray-{variant}.ico");
                     using var stream = Application.GetResourceStream(uri).Stream;
                     using var trayIcon = new System.Drawing.Icon(stream, size, size);
                     using var pixels = trayIcon.ToBitmap();

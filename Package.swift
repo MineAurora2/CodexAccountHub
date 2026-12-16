@@ -3,7 +3,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "CodexAccountSwitcher",
+    name: "CodexAccountHub",
     products: [
         .library(name: "SwitcherCore", targets: ["SwitcherCore"]),
         .executable(name: "SwitcherHost", targets: ["SwitcherHost"]),

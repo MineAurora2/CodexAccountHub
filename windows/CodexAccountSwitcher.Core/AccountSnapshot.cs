@@ -45,7 +45,7 @@ public sealed record SubscriptionPresentation(
             "active" => text("subscription_live_active"),
             _ => text("subscription_live_pending"),
         };
-        return NeedsUpdate(now) ? label + " 路 " + text("subscription_live_needs_update") : label;
+        return NeedsUpdate(now) ? label + " · " + text("subscription_live_needs_update") : label;
     }
 
     public string FormatDetail(DateTimeOffset now, Func<string, string> text, CultureInfo culture)

@@ -16,7 +16,7 @@ export async function fetchPublishedReleases(fetcher = fetch) {
       {
         headers: {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'CodexAccountSwitcher-UpdateFeeds',
+          'User-Agent': 'CodexAccountHub-UpdateFeeds',
           ...(process.env.GH_TOKEN ? { Authorization: `Bearer ${process.env.GH_TOKEN}` } : {}),
         },
         signal: AbortSignal.timeout(30000),

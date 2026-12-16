@@ -29,10 +29,10 @@ public sealed record StagedWindowsUpdate(string StagingDirectory, string Executa
 
 public static class WindowsUpdater
 {
-    public const string FeedUrl = "https://liuzhao1225.github.io/codex-account-switcher/updates/windows/latest.json";
-    public const string PublicKeySpkiBase64 = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+9/dptkfIXM8UbAAkCpAAaATdoDzaz71x3FZtX0dBPLzEKja+Ff+A10Z6Nnmx7J8GYU/Y8WzpPUnbm2iV9jNag==";
-    public const string Repository = "liuzhao1225/codex-account-switcher";
-    public const string AssetName = "Codex-Account-Switcher-windows-x64.exe";
+    public const string FeedUrl = "https://github.com/MineAurora2/CodexAccountHub/releases/latest/download/windows-update.json";
+    public const string PublicKeySpkiBase64 = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEPSFQ9TyVA2GNdd15MhTQPUwPk7TWgLT98KN+xC/3704LAh7sbAZE/AvrZE0hncHpuRBtenyUn0cGEi4E1MwS5A==";
+    public const string Repository = "MineAurora2/CodexAccountHub";
+    public const string AssetName = "CodexAccountHub-windows-x64.exe";
     public const long MaxDownloadBytes = 256L * 1024 * 1024;
 
     private static readonly Regex SemverRegex = new(@"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z");
@@ -43,7 +43,7 @@ public static class WindowsUpdater
     {
         var payload = string.Join(
             "\n",
-            "codex-account-switcher-windows-update-v1",
+            "codexaccounthub-windows-update-v1",
             version,
             tag,
             url,

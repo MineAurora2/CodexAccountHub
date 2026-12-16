@@ -91,8 +91,8 @@ public struct LiveSubscriptionClient: SubscriptionClient {
             "Accept": "application/json",
             "ChatGPT-Account-ID": login.accountID,
             "OpenAI-Beta": "codex-1",
-            "Originator": "codex-account-switcher",
-            "User-Agent": "codex-account-switcher/\(clientVersion)",
+            "Originator": "codex-account-hub",
+            "User-Agent": "codex-account-hub/\(clientVersion)",
         ]
         let data: Data
         let response: HTTPURLResponse

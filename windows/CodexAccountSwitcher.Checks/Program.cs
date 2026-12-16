@@ -2,6 +2,14 @@ using System.Security.AccessControl;
 using CodexAccountSwitcher.Checks;
 using CodexAccountSwitcher.Core;
 
+if (args.FirstOrDefault() == "release-manifest") {
+    var manifest = await File.ReadAllTextAsync(args[1]);
+    var update = WindowsUpdater.ParseAndVerifyManifest(manifest, new Version(0, 0, 0));
+    CheckSupport.Require(update != null, "Production release manifest must pass the pinned CodexAccountHub public key and repository checks.");
+    Console.WriteLine($"PASS: production release {update!.Tag}, pinned signature and repository {WindowsUpdater.Repository}.");
+    return 0;
+}
+
 if (args.FirstOrDefault() == "app-server") {
     return await RpcFixture.RunAsync(args);
 }

@@ -4,7 +4,7 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
-    <AssemblyName>Codex-Account-Switcher-windows-x64</AssemblyName>
+    <AssemblyName>CodexAccountHub-windows-x64</AssemblyName>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <SwiftRuntimeArchive Condition="'$(SwiftRuntimeArchive)' == ''">../artifacts/SwiftRuntime.zip</SwiftRuntimeArchive>
   </PropertyGroup>

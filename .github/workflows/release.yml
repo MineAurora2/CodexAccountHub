@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@v4
         with:
-          name: Codex-Account-Switcher-windows-x64
+          name: CodexAccountHub-windows-x64
           path: dist
       - name: Sign the Windows update feed
         env:
@@ -66,8 +66,8 @@ jobs:
           node scripts/verify-release-artifacts.mjs dist $env:GITHUB_REF_NAME
           if ($LASTEXITCODE -ne 0) { throw 'Artifact verification failed.' }
           gh release create $env:GITHUB_REF_NAME `
-            dist/Codex-Account-Switcher-windows-x64.exe `
-            dist/Codex-Account-Switcher-windows-x64.exe.sha256 `
+            dist/CodexAccountHub-windows-x64.exe `
+            dist/CodexAccountHub-windows-x64.exe.sha256 `
             dist/windows-update.json `
             --title $env:GITHUB_REF_NAME --notes-file .github/release-notes.md `
             --draft --verify-tag

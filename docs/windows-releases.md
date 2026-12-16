@@ -10,15 +10,15 @@
 
 最终发布文件为：
 
-- `Codex-Account-Switcher-windows-x64.exe`
-- `Codex-Account-Switcher-windows-x64.exe.sha256`
+- `CodexAccountHub-windows-x64.exe`
+- `CodexAccountHub-windows-x64.exe.sha256`
 - `windows-update.json`
 
 `release.yml` 等待版本校验与 Windows 构建通过，使用 `WINDOWS_UPDATE_PRIVATE_KEY` 对更新清单进行 P-256 签名，校验 EXE 大小、摘要、清单签名及版本后，创建草稿并发布。不会覆盖已存在的发布。
 
 ## 自动更新源
 
-`pages.yml` 仅部署 Windows 更新清单。更新源脚本从已发布的稳定版本选取带签名的 Windows 清单，验证签名后写入 `site/updates/windows/latest.json`，保留客户端现有更新地址。
+客户端直接读取 `https://github.com/MineAurora2/CodexAccountHub/releases/latest/download/windows-update.json`。每个稳定 Release 附带签名更新清单，无需部署 GitHub Pages。签名私钥配置在本仓库 Actions Secret `WINDOWS_UPDATE_PRIVATE_KEY` 中，私钥不得提交到 Git。
 
 客户端检查清单签名和版本，下载后核对 SHA-256 与大小，再执行替换和重启。应用 EXE 的代码签名与更新清单签名是不同机制；当前打包脚本不会为 EXE 添加代码签名。
 

@@ -18,7 +18,7 @@ namespace CodexAccountSwitcher;
 
 public partial class App : Application
 {
-    public static Uri IconUri { get; } = new("pack://application:,,,/Codex-Account-Switcher-windows-x64;component/app.ico");
+    public static Uri IconUri { get; } = new("pack://application:,,,/CodexAccountHub-windows-x64;component/app.ico");
     private readonly bool startRuntime;
     public App() : this(true) { }
     public App(bool startRuntime) { this.startRuntime = startRuntime; }
@@ -80,12 +80,12 @@ public partial class App : Application
             activationListener = ThreadPool.RegisterWaitForSingleObject(activateWindow, (_, _) =>
                 Dispatcher.BeginInvoke(new Action(() => { if (!exiting && window != null) { ApplyTheme(); window.OpenWindow(); } })),
                 null, Timeout.Infinite, false);
-            tray = new Forms.NotifyIcon { Text = "Codex账户切换器" };
+            tray = new Forms.NotifyIcon { Text = "CodexAccountHub" };
             RefreshTrayIcon();
             tray.Visible = true;
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
             trayMenu = new Forms.ContextMenuStrip();
-            var openItem = new Forms.ToolStripMenuItem("Codex账户切换器");
+            var openItem = new Forms.ToolStripMenuItem("CodexAccountHub");
             openItem.Click += (_, _) => { ApplyTheme(); window?.OpenWindow(); };
             var quitItem = new Forms.ToolStripMenuItem();
             quitItem.Click += (_, _) => _ = QuitAsync();
@@ -105,7 +105,7 @@ public partial class App : Application
             updates.Start();
             if (native.AutomaticallyCheckUpdates) _ = native.CheckUpdatesAsync();
         } catch (Exception ex) {
-            MessageBox.Show(ex.Message, "Codex账户切换器", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(ex.Message, "CodexAccountHub", MessageBoxButton.OK, MessageBoxImage.Error);
             await QuitAsync();
         }
     }
@@ -126,7 +126,7 @@ public partial class App : Application
             await WindowsUpdater.ApplyUpdateAsync(stagedExePath, target, parentPid, staging, relaunchInBackground);
             Shutdown(0);
         } catch (Exception ex) {
-            MessageBox.Show(ex.Message, "Codex账户切换器", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(ex.Message, "CodexAccountHub", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }
@@ -204,7 +204,7 @@ public partial class App : Application
             ? " (" + client.State.Text(client.State.ActiveUsageWindow == "fiveHour" ? "five_hour" : "weekly") + ")"
             : "";
         var label = active == null
-            ? "Codex账户切换器"
+            ? "CodexAccountHub"
             : active.Profile.DisplayName + (percent != null ? " · " + percent + "%" + windowSuffix : "");
         tray.Text = label.Length > 63 ? label[..63] : label;
     }
@@ -226,7 +226,7 @@ public partial class App : Application
         if (percent is { } value) {
             replacement = TrayUsageIcon.Create(value, variant == "light", size);
         } else {
-            var uri = new Uri($"pack://application:,,,/Codex-Account-Switcher-windows-x64;component/tray-{variant}.ico");
+            var uri = new Uri($"pack://application:,,,/CodexAccountHub-windows-x64;component/tray-{variant}.ico");
             using var resource = GetResourceStream(uri).Stream;
             using var original = new Icon(resource, size);
             replacement = (Icon)original.Clone();

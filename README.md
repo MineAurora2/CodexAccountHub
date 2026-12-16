@@ -17,9 +17,11 @@
 - **独立启动**：主页提供“通过代理启动 Codex”按钮，无需切换账号。
 - **便携运行**：正式打包的 EXE 包含 .NET 与 Swift 后台运行时，用户无需安装开发 SDK。
 
+自动更新从本仓库 [Releases](https://github.com/MineAurora2/CodexAccountHub/releases) 获取签名清单。程序显示名称和发布文件均为 CodexAccountHub；为兼容已有账号，数据目录继续使用原路径。
+
 ## 运行
 
-1. 获取自行构建的 `Codex-Account-Switcher-windows-x64.exe`，退出旧版账号切换器后运行。
+1. 获取自行构建的 `CodexAccountHub-windows-x64.exe`，退出旧版账号切换器后运行。
 2. 在“管理账号”中添加账号，或登记当前 Codex 登录。
 3. 在主页选择目标账号，确认后完成切换。
 4. 关闭窗口会隐藏到系统托盘；右键托盘图标可退出软件。

@@ -81,7 +81,7 @@ public sealed class NativeSettings
         try
         {
             using var http = createHttpClient(TimeSpan.FromSeconds(15));
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("CodexAccountSwitcher/" + Version);
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("CodexAccountHub/" + Version);
             var json = await http.GetStringAsync(WindowsUpdater.FeedUrl);
             AvailableUpdate = WindowsUpdater.ParseAndVerifyManifest(json, new Version(Version), publicKeySpkiBase64);
         }
@@ -117,7 +117,7 @@ public sealed class NativeSettings
         try
         {
             using var http = createHttpClient(TimeSpan.FromMinutes(10));
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("CodexAccountSwitcher/" + Version);
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("CodexAccountHub/" + Version);
             var progress = new Progress<int>(percent =>
             {
                 if (DownloadPercent != percent)

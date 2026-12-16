@@ -30,7 +30,7 @@ dotnet run --project windows/CodexAccountSwitcher -c Release
 ./scripts/package-windows.ps1
 ```
 
-打包结果为 `windows/artifacts/Codex-Account-Switcher-windows-x64.exe`。便携包包含 .NET、Swift 后台和运行时 DLL，不需要安装开发 SDK。`--self-test` 使用临时账号目录验证内置运行时与设置存储。
+打包结果为 `windows/artifacts/CodexAccountHub-windows-x64.exe`。便携包包含 .NET、Swift 后台和运行时 DLL，不需要安装开发 SDK。`--self-test` 使用临时账号目录验证内置运行时与设置存储。
 
 - [测试说明](../docs/testing.md)
 - [后台协议](../docs/shared-core.md)

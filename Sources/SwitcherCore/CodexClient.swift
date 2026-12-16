@@ -752,7 +752,7 @@ private actor JSONRPCSession {
 
     func initialize(timeout: Duration, clientVersion: String) async throws {
         let version = quotedJSONString(clientVersion)
-        let info = #"{"name":"codex_account_switcher","title":"Codex Account Switcher","version":\#(version)}"#
+        let info = #"{"name":"codex_account_hub","title":"CodexAccountHub","version":\#(version)}"#
         try await send(#"{"method":"initialize","id":0,"params":{"clientInfo":\#(info)}}"#, timeout: timeout)
         _ = try await response(id: 0, timeout: timeout)
         try await send(#"{"method":"initialized","params":{}}"#, timeout: timeout)

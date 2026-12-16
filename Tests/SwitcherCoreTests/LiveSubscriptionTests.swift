@@ -170,7 +170,7 @@ struct LiveSubscriptionTests {
         #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer \(fixtureToken)")
         #expect(req.value(forHTTPHeaderField: "ChatGPT-Account-ID") == fixtureID)
         #expect(req.value(forHTTPHeaderField: "OpenAI-Beta") == "codex-1")
-        #expect(req.value(forHTTPHeaderField: "User-Agent") == "codex-account-switcher/\(SwitcherVersion.current)")
+        #expect(req.value(forHTTPHeaderField: "User-Agent") == "codex-account-hub/\(SwitcherVersion.current)")
 
         let untouched = SubscriptionRequestProbe()
         let rejectedInputs = [
