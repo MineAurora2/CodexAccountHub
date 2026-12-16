@@ -63,7 +63,7 @@ internal static class Program
             Render(window, Path.Combine(output, "accounts-zh.png"));
             Assert(All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == "通过代理启动 Codex"),
                 "Home must provide an independent proxy launch button.");
-            Assert(Math.Abs(window.ActualWidth - 420) < 2 && window.ActualHeight < 520,
+            Assert(Math.Abs(window.ActualWidth - 420) < 2 && window.ActualHeight < 360,
                 $"Home must be a compact 420 DIP window (actual {window.ActualWidth} × {window.ActualHeight}).");
             Assert(window.ShowInTaskbar && !window.Topmost && window.WindowStyle == WindowStyle.SingleBorderWindow,
                 "Windows must use a normal titled window visible in the taskbar.");
@@ -230,6 +230,7 @@ internal static class Program
             var customWindow = new MainWindow(client, dataPath: customData);
             Assert(customWindow.DataPath == customData, "MainWindow must preserve the resolved custom dataPath.");
             customWindow.CloseForExit();
+            VerifyHomeSearchUI(output);
             VerifyOrganizationUI(output);
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
             Console.WriteLine("PASS: native taskbar window, focus persistence, compact home, full-row confirmation, management, immediate settings and optional five-hour usage.");
@@ -238,21 +239,88 @@ internal static class Program
         } catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
 
+    private static void VerifyHomeSearchUI(string output)
+    {
+        var client = new FixtureClient();
+        var window = new MainWindow(client);
+        Button SearchButton() => All<Button>(window).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "搜索账号");
+        void Click(string name) {
+            window.UpdateLayout();
+            All<Button>(window).First(b => System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+        }
+        bool Highlighted() => ReferenceEquals(SearchButton().BorderBrush, window.FindResource("Accent"));
+        try {
+            window.Show(); window.UpdateLayout();
+            Assert(!All<TextBox>(window).Any() && !All<Button>(window).Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "筛选与排序"), "Home search panel must initially be absent, without reserved space.");
+            var manage = All<Button>(window).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "管理账号");
+            var settings = All<Button>(window).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "设置");
+            Assert(manage.TranslatePoint(new Point(), window).X < SearchButton().TranslatePoint(new Point(), window).X
+                && SearchButton().TranslatePoint(new Point(), window).X < settings.TranslatePoint(new Point(), window).X, "Search icon must sit between Manage and Settings.");
+            Assert(!Highlighted(), "Search icon starts without active-condition highlight.");
+            var collapsedHeight = window.ActualHeight;
+            Click("搜索账号");
+            Assert(All<TextBox>(window).Single().IsKeyboardFocused, "Expanding search must focus the input.");
+            Assert(window.ActualHeight > collapsedHeight, "Collapsed search must release its layout space.");
+            All<TextBox>(window).Single().Text = "studio"; window.UpdateLayout();
+            Assert(Highlighted(), "Active search must highlight the icon.");
+            Click("搜索账号");
+            Assert(!All<TextBox>(window).Any() && Highlighted() && SearchButton().ToolTip.ToString()!.Contains("正在生效"), "Collapsed active query must remain highlighted and explained.");
+            Assert(All<TextBlock>(window).Any(t => t.Text == "studio@example.test") && !All<TextBlock>(window).Any(t => t.Text == "personal@example.test"), "Collapsing must preserve the filtered results.");
+            window.RefreshIfVisible(); window.UpdateLayout();
+            Assert(!All<TextBox>(window).Any(), "Background refresh must not reopen search.");
+            window.Navigate("manage"); window.UpdateLayout();
+            Assert(All<TextBox>(window).Single().Text == "studio", "Management always shows search and preserves the query.");
+            window.Navigate("accounts"); window.UpdateLayout();
+            Assert(!All<TextBox>(window).Any(), "Page navigation must preserve the collapsed home state.");
+            Click("搜索账号");
+            Assert(All<TextBox>(window).Single().Text == "studio", "Reopening must retain the search text.");
+            Render(window, Path.Combine(output, "home-search-expanded-zh.png"));
+            Click("清除条件");
+            Assert(All<TextBox>(window).Any() && !Highlighted(), "Clear must restore defaults and keep the panel open.");
+            Click("筛选与排序");
+            var sort = All<ComboBox>(window).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "排序");
+            sort.SelectedIndex = 2; window.UpdateLayout();
+            Assert(Highlighted(), "Nondefault sorting must highlight the search icon.");
+            Click("搜索账号");
+            Assert(!All<ComboBox>(window).Any() && Highlighted(), "Collapsing must hide expanded filter controls and preserve sorting.");
+            Render(window, Path.Combine(output, "home-search-collapsed-active-zh.png"));
+            Click("搜索账号");
+            Assert(All<ComboBox>(window).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "排序").SelectedIndex == 2, "Reopening must preserve sort selection.");
+            Click("清除条件");
+            window.Navigate("manage"); window.Navigate("accounts"); window.UpdateLayout();
+            Assert(All<TextBox>(window).Any() && !Highlighted(), "Page navigation must also preserve the expanded state.");
+        } finally { window.CloseForExit(); }
+        var restarted = new MainWindow(new FixtureClient());
+        try {
+            restarted.Show(); restarted.UpdateLayout();
+            Assert(!All<TextBox>(restarted).Any(), "A new window session defaults to collapsed search.");
+        } finally { restarted.CloseForExit(); }
+    }
+
     private static void VerifyOrganizationUI(string output)
     {
         var client = new FixtureClient();
         var tag = Guid.NewGuid(); var group = Guid.NewGuid();
-        client.State = client.State with { Tags = [new(tag, "满血", true)], Groups = [new(group, "工作组")],
+        client.State = client.State with { Tags = new[] { new AccountCategory(tag, "满血", true) }.Concat(new[] { "降智", "plus", "pro-10x", "pro-20x", "pro-50x", "日抛", "试用", "Business-标准", "Business-高阶" }.Select(name => new AccountCategory(Guid.NewGuid(), name, true))).ToArray(), Groups = [new(group, "工作组")],
             Accounts = client.State.Accounts.Select((r, i) => i == 0 ? r with { Profile = r.Profile with { TagIDs = [tag], GroupID = group } } : r).ToArray() };
         var window = new MainWindow(client);
-        void Click(string name) => All<Button>(window).First(b => System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Click(string name) {
+            window.UpdateLayout();
+            All<Button>(window).First(b => System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+        }
         TextBox Search() => All<TextBox>(window).Single();
         try {
             window.Show(); window.UpdateLayout();
             Assert(All<TextBlock>(window).Any(t => t.Text == "满血"), "Account tags must render as badges.");
+            Click("搜索账号");
             Search().Text = "studio"; window.UpdateLayout();
             Assert(All<TextBlock>(window).Any(t => t.Text == "studio@example.test") && !All<TextBlock>(window).Any(t => t.Text == "personal@example.test"), "Search must filter visible accounts.");
             Assert(Search().IsKeyboardFocused, "Search rerender must preserve input focus.");
+            Search().Select(1, 2);
+            window.RefreshIfVisible(); window.UpdateLayout();
+            Assert(Search().IsKeyboardFocused && Search().SelectionStart == 1 && Search().SelectionLength == 2 && Search().Text == "studio", "Background refresh must preserve search focus, text and selection.");
             Search().Text = "nothing matches"; window.UpdateLayout();
             Assert(All<TextBlock>(window).Any(t => t.Text == "没有符合条件的账号"), "Search must distinguish empty results.");
             Click("清除条件"); window.Navigate("manage"); window.UpdateLayout();
@@ -274,7 +342,9 @@ internal static class Program
             Click("保存资料"); window.UpdateLayout();
             Assert(client.State.Accounts[0].Profile.TagIDs?.Contains(tag) == true && client.State.Accounts[0].Profile.GroupID == group, "Saving details must retain tag/group IDs.");
             Click("标签与分组管理"); Render(window, Path.Combine(output, "account-categories-zh.png"));
-            Assert(!All<Button>(window).Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "删除" && b.IsEnabled == false), "Built-in tags expose no delete action.");
+            Assert(All<Button>(window).Count(b => System.Windows.Automation.AutomationProperties.GetName(b) == "删除") == 1, "Only the custom group exposes delete; ten built-in tags expose none.");
+            Click("返回");
+            Assert(window.CurrentPage == "manage", "Category management must return to the management page.");
         } finally { window.CloseForExit(); }
     }
 

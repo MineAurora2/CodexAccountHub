@@ -833,7 +833,7 @@ open class AccountController {
                     result.timestamp = Date()
                     result.error = error.localizedDescription
                     try? await store.appendResetExpiryLog([result])
-                    reportError(AutoResetError(message: "\(profile.displayName) 路 \(creditID): \(error.localizedDescription)"))
+                    reportError(AutoResetError(message: "\(profile.displayName) · \(creditID): \(error.localizedDescription)"))
                     continue
                 }
                 result.timestamp = Date()
@@ -850,7 +850,7 @@ open class AccountController {
                     if result.outcome == .reset {
                         guard let credits = refreshed.resetCredits,
                               !credits.contains(where: { $0.id == creditID && $0.status == "available" }) else {
-                            throw AutoResetError(message: "\(profile.displayName) 路 \(creditID): reset returned success, but the usage read did not confirm credit consumption.")
+                            throw AutoResetError(message: "\(profile.displayName) · \(creditID): reset returned success, but the usage read did not confirm credit consumption.")
                         }
                     }
                     try await store.appendResetExpiryLog([ResetExpiryEvent(timestamp: Date(), event: "reset_verified",

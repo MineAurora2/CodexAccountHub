@@ -23,16 +23,3 @@ test('release tag must match both Windows version sources', () => {
     assert.throws(() => validateReleaseTag(`v${version}`, root), /Windows version sources/);
   } finally { fs.rmSync(root, { recursive: true }); }
 });
-
-test('publication waits for Windows build and verifies artifacts before publishing', () => {
-  const release = fs.readFileSync('.github/workflows/release.yml', 'utf8');
-  const windows = fs.readFileSync('.github/workflows/windows.yml', 'utf8');
-  assert.match(release, /tags:\s*\n\s*- "v\*"/);
-  assert.match(release, /needs: \[validate, windows\]/);
-  assert.match(release, /verify-release-artifacts\.mjs/);
-  assert.match(release, /--draft --verify-tag/);
-  assert.match(release, /--draft=false --latest/);
-  assert.match(windows, /workflow_call:/);
-  assert.doesNotMatch(windows, /gh release create|tags:/);
-  assert.match(windows, /-- proxy/);
-});

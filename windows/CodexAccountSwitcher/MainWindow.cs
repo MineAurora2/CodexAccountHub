@@ -84,7 +84,7 @@ public sealed partial class MainWindow : Window
                 stalenessTimer.Stop();
             }
         };
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !IsBusy && page != "accounts") { Navigate(page is "remove" or "note" ? "manage" : "accounts"); e.Handled = true; } };
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !IsBusy && page != "accounts") { Navigate(page is "remove" or "note" or "categories" ? "manage" : "accounts"); e.Handled = true; } };
         Closing += (_, e) => {
             if (closingForExit) return;
             e.Cancel = true;
@@ -99,7 +99,17 @@ public sealed partial class MainWindow : Window
     private void OnExternalChanged()
     {
         if (page is "note" or "categories" || organizationDialogOpen) return;
-        if (Keyboard.FocusedElement is TextBox) { pendingBackgroundRender = true; return; }
+        if (Keyboard.FocusedElement is TextBox focused) {
+            if (ReferenceEquals(focused, searchBox) && !searchCompositionActive) {
+                var start = focused.SelectionStart;
+                var length = focused.SelectionLength;
+                Render(preserveScroll: true);
+                UpdateLayout();
+                searchBox?.Focus();
+                searchBox?.Select(Math.Min(start, searchBox.Text.Length), Math.Min(length, Math.Max(0, searchBox.Text.Length - start)));
+            } else pendingBackgroundRender = true;
+            return;
+        }
         if (!IsVisible || isDragging || activeComboBoxes.Any(box => box.IsDropDownOpen)) {
             pendingBackgroundRender = true;
             return;
@@ -151,6 +161,7 @@ public sealed partial class MainWindow : Window
         pendingBackgroundRender = false;
         var previousOffset = preserveScroll ? scrollViewer?.VerticalOffset ?? 0 : 0;
         activeComboBoxes.Clear();
+        searchBox = null;
         var body = new StackPanel();
         if (State.Error != null || localError != null) {
             var message = Text(localError ?? State.Error!, 11, muted: true); message.TextWrapping = TextWrapping.Wrap;
@@ -160,6 +171,7 @@ public sealed partial class MainWindow : Window
         if (page == "accounts") {
             var commands = new StackPanel { Orientation = Orientation.Horizontal };
             commands.Children.Add(Button(T("manage"), () => Navigate("manage"), "\uE716"));
+            commands.Children.Add(HomeSearchButton());
             var settings = Button("", () => Navigate("settings"), "\uE713");
             settings.Margin = new Thickness(8, 0, 0, 0); settings.ToolTip = T("settings");
             AutomationProperties.SetName(settings, T("settings"));
@@ -176,14 +188,16 @@ public sealed partial class MainWindow : Window
             var launch = Button(NetworkProxy.Current.Enabled ? P("通过代理启动 Codex", "Launch Codex with proxy") : P("启动 Codex", "Launch Codex"),
                 async () => await LaunchCodexAsync(), "\uE768");
             launch.Margin = new Thickness(20, 0, 20, 12);
+            launch.HorizontalAlignment = HorizontalAlignment.Right;
             launch.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling;
             body.Children.Add(launch);
         } else {
             var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 16, 20, 16) };
-            header.Children.Add(Button("", () => Navigate(page is "remove" or "note" ? "manage" : "accounts"), "\uE72B"));
+            header.Children.Add(Button("", () => Navigate(page is "remove" or "note" or "categories" ? "manage" : "accounts"), "\uE72B"));
             AutomationProperties.SetName(header.Children[0], T("back"));
             var title = target != null && page is "switch" or "remove"
                 ? T(page + "_title").Replace("%@", target.Profile.ConfirmationTitle)
+                : page == "categories" ? O("organization_manage_categories", "标签与分组管理", "Manage categories")
                 : T(page switch { "settings" => "settings", "note" => "edit_account_note", _ => "accounts" });
             var heading = Text(title, 20, bold: true); heading.Margin = new Thickness(12, 0, 0, 0); header.Children.Add(heading);
             body.Children.Add(header);

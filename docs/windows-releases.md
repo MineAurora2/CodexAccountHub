@@ -6,7 +6,7 @@
 
 ## 检查和打包
 
-`windows.yml` 在 Windows 运行构建、Swift 测试、脚本测试、代理检查、模拟进程、界面和更新检查，并生成包含全部运行时的 EXE。`scripts/package-windows.ps1` 是本地打包入口。
+本仓库当前使用本地发布流程。运行 `scripts/run-tests.ps1` 检查构建、Swift 测试、脚本测试、代理、模拟进程、界面和更新行为，再通过 `scripts/package-windows.ps1` 生成包含全部运行时的 EXE。若检查受本机运行环境限制，应在发布说明中明确记录。
 
 最终发布文件为：
 
@@ -14,7 +14,7 @@
 - `CodexAccountHub-windows-x64.exe.sha256`
 - `windows-update.json`
 
-`release.yml` 等待版本校验与 Windows 构建通过，使用 `WINDOWS_UPDATE_PRIVATE_KEY` 对更新清单进行 P-256 签名，校验 EXE 大小、摘要、清单签名及版本后，创建草稿并发布。不会覆盖已存在的发布。
+使用 `scripts/sign-windows-update.mjs` 和本地 `WINDOWS_UPDATE_PRIVATE_KEY` 为更新清单生成 P-256 签名，再通过 `scripts/verify-release-artifacts.mjs` 校验 EXE 大小、摘要和清单签名。提交并推送源码与对应版本标签后，使用 GitHub CLI 创建草稿、上传以上三个文件，核对后发布为最新稳定版；不覆盖已有版本。
 
 ## 自动更新源
 

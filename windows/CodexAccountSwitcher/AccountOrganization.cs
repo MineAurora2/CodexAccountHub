@@ -18,10 +18,39 @@ public sealed partial class MainWindow
     private readonly HashSet<Guid> selectedAccounts = [];
     private bool batchMode;
     private bool filtersExpanded;
+    private bool homeSearchExpanded;
     private TextBlock? selectionCount;
     private TextBox? searchBox;
     private bool organizationDialogOpen;
+    private bool searchCompositionActive;
     private sealed record CategoryOption(Guid? Id, string Name) { public override string ToString() => Name; }
+
+    private Button HomeSearchButton()
+    {
+        var hasConditions = query.HasFilter || query.Sort != AccountSort.Manual;
+        var name = O("organization_search_accounts", "搜索账号", "Search accounts");
+        var button = Button("", () => {
+            homeSearchExpanded = !homeSearchExpanded;
+            searchCompositionActive = false;
+            Render(preserveScroll: true);
+            UpdateLayout();
+            if (homeSearchExpanded) searchBox?.Focus();
+        }, "\uE721");
+        button.Margin = new Thickness(8, 0, 0, 0);
+        button.ToolTip = homeSearchExpanded
+            ? O("organization_hide_search", "收起搜索区域", "Hide search panel")
+            : O("organization_show_search", "展开搜索区域", "Show search panel");
+        if (hasConditions) {
+            button.Background = B("Selected");
+            button.BorderBrush = B("Accent");
+            if (button.Content is StackPanel content)
+                foreach (var glyph in content.Children.OfType<TextBlock>()) glyph.Foreground = B("Accent");
+            button.ToolTip += " · " + O("organization_conditions_active", "搜索、筛选或排序条件正在生效", "Search, filter or sort conditions are active");
+        }
+        AutomationProperties.SetName(button, name);
+        AutomationProperties.SetHelpText(button, button.ToolTip.ToString());
+        return button;
+    }
 
     private ComboBox GroupPicker(Guid? selected)
     {
@@ -59,19 +88,20 @@ public sealed partial class MainWindow
 
     private void OrganizationToolbar(StackPanel body, bool manage, AccountRow[] rows)
     {
+        if (!manage && !homeSearchExpanded) return;
         var panel = new StackPanel { Margin = new Thickness(20, 0, 20, 12) };
         var search = new TextBox { Text = query.Search, MinHeight = 28, ToolTip = O("organization_search_email_note_tags_or_group", "搜索邮箱、备注、标签或分组", "Search email, note, tags or group") };
         AutomationProperties.SetName(search, O("organization_search_accounts", "搜索账号", "Search accounts"));
         searchBox = search;
-        var composing = false;
-        TextCompositionManager.AddPreviewTextInputStartHandler(search, (_, _) => composing = true);
+        TextCompositionManager.AddPreviewTextInputStartHandler(search, (_, _) => searchCompositionActive = true);
         TextCompositionManager.AddPreviewTextInputHandler(search, (_, _) => {
-            if (!composing) return;
-            composing = false;
+            if (!searchCompositionActive) return;
+            searchCompositionActive = false;
             Dispatcher.BeginInvoke(new Action(() => { if (page is "accounts" or "manage") RefreshSearch(); }));
         });
-        search.TextChanged += (_, _) => { query.Search = search.Text; if (!composing) RefreshSearch(); };
+        search.TextChanged += (_, _) => { query.Search = search.Text; if (!searchCompositionActive) RefreshSearch(); };
         void RefreshSearch() {
+            if (!ReferenceEquals(search, searchBox)) return;
             var caret = search.CaretIndex;
             query.Search = search.Text;
             QueryChanged();
@@ -80,6 +110,7 @@ public sealed partial class MainWindow
             UpdateLayout();
             if (next != null) { next.Focus(); next.CaretIndex = Math.Min(caret, next.Text.Length); }
         };
+        panel.Children.Add(Text(O("organization_search_accounts", "搜索账号", "Search accounts"), 11, muted: true));
         panel.Children.Add(search);
         panel.Children.Add(Text(P($"显示 {rows.Length} / {State.Accounts.Length} 个账号", $"Showing {rows.Length} / {State.Accounts.Length} accounts"), 11, muted: true));
         var controls = new WrapPanel();
