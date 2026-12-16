@@ -24,6 +24,8 @@ public sealed class NativeSettings
     private readonly Action<Uri> openUri;
     private readonly Func<string?> currentProcessPath;
     private readonly string publicKeySpkiBase64;
+    private readonly string settingsKey;
+    private readonly string runKey;
     private CancellationTokenSource? downloadCancellation;
 
     public NativeSettings()
@@ -37,7 +39,9 @@ public sealed class NativeSettings
         Func<ProcessStartInfo, Process?>? startProcess,
         Action<Uri>? openUri,
         Func<string?>? currentProcessPath,
-        string publicKeySpkiBase64)
+        string publicKeySpkiBase64,
+        string settingsKey = Key,
+        string runKey = Run)
     {
         this.createHttpClient = createHttpClient ?? (timeout => NetworkProxy.Current.CreateHttpClient(timeout));
         this.canWriteToDirectory = canWriteToDirectory ?? WindowsUpdater.CanWriteToDirectory;
@@ -46,23 +50,33 @@ public sealed class NativeSettings
             Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Codex Account Switcher")));
         this.currentProcessPath = currentProcessPath ?? (() => Environment.ProcessPath);
         this.publicKeySpkiBase64 = publicKeySpkiBase64;
+        this.settingsKey = settingsKey;
+        this.runKey = runKey;
     }
 
     public string Version => typeof(NativeSettings).Assembly.GetName().Version!.ToString(3);
     public bool LaunchAtLogin
     {
-        get { using var key = Registry.CurrentUser.OpenSubKey(Run); return key?.GetValue("CodexAccountSwitcher") is string; }
+        get { using var key = Registry.CurrentUser.OpenSubKey(runKey); return key?.GetValue("CodexAccountSwitcher") is string; }
         set
         {
-            using var key = Registry.CurrentUser.CreateSubKey(Run);
-            if (value) key.SetValue("CodexAccountSwitcher", "\"" + Environment.ProcessPath + "\" --background");
+            using var key = Registry.CurrentUser.CreateSubKey(runKey);
+            if (value) key.SetValue("CodexAccountSwitcher", "\"" + (currentProcessPath() ?? throw new IOException("Cannot locate Switcher.")) + "\" --background");
             else key.DeleteValue("CodexAccountSwitcher", false);
+            using var settings = Registry.CurrentUser.CreateSubKey(settingsKey);
+            settings.SetValue("LaunchAtLogin", value ? 1 : 0);
         }
+    }
+    public void InitializeLaunchAtLogin()
+    {
+        using var settings = Registry.CurrentUser.OpenSubKey(settingsKey);
+        // Persist an explicit opt-out, and refresh an enabled registration to the current EXE path.
+        LaunchAtLogin = settings?.GetValue("LaunchAtLogin") is not int enabled || enabled != 0;
     }
     public bool AutomaticallyCheckUpdates
     {
-        get { using var key = Registry.CurrentUser.OpenSubKey(Key); return key?.GetValue("AutomaticallyCheckUpdates") is not int number || number != 0; }
-        set { using var key = Registry.CurrentUser.CreateSubKey(Key); key.SetValue("AutomaticallyCheckUpdates", value ? 1 : 0); }
+        get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("AutomaticallyCheckUpdates") is not int number || number != 0; }
+        set { using var key = Registry.CurrentUser.CreateSubKey(settingsKey); key.SetValue("AutomaticallyCheckUpdates", value ? 1 : 0); }
     }
     public AvailableWindowsUpdate? AvailableUpdate { get; private set; }
     public bool IsChecking { get; private set; }

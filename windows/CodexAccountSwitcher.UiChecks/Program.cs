@@ -232,11 +232,184 @@ internal static class Program
             customWindow.CloseForExit();
             VerifyHomeSearchUI(output);
             VerifyOrganizationUI(output);
+            VerifyTwoFactorUI(output);
+            VerifyStartupSettingsUI(output);
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
             Console.WriteLine("PASS: native taskbar window, focus persistence, compact home, full-row confirmation, management, immediate settings and optional five-hour usage.");
             Console.WriteLine(output);
             return 0;
         } catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static void VerifyStartupSettingsUI(string output)
+    {
+        var defaults = JsonSerializer.Deserialize<Preferences>("{}")!;
+        Assert(defaults.Language == "simplifiedChinese" && defaults.ShowsFiveHourUsage, "Native defaults must match the Swift settings defaults.");
+        var registryRoot = @"Software\CodexAccountSwitcher.Tests\" + Guid.NewGuid().ToString("N");
+        var executable = @"C:\Fixture\Switcher.exe";
+        NativeSettings Settings() => new(null, null, null, null, () => executable, WindowsUpdater.PublicKeySpkiBase64,
+            registryRoot + @"\Settings", registryRoot + @"\Run");
+        try {
+            var settings = Settings();
+            settings.InitializeLaunchAtLogin();
+            Assert(settings.LaunchAtLogin, "First startup must enable launch at login.");
+            using (var run = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(registryRoot + @"\Run"))
+                Assert((string?)run?.GetValue("CodexAccountSwitcher") == "\"" + executable + "\" --background", "Startup must launch the exact EXE in background mode.");
+            settings.LaunchAtLogin = false;
+            Settings().InitializeLaunchAtLogin();
+            Assert(!Settings().LaunchAtLogin, "An explicit opt-out must survive restart.");
+            settings.LaunchAtLogin = true;
+            executable = @"C:\Updated\Switcher.exe";
+            Settings().InitializeLaunchAtLogin();
+            using var updated = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(registryRoot + @"\Run");
+            Assert(((string?)updated?.GetValue("CodexAccountSwitcher"))?.Contains(executable) == true, "Enabled startup must follow the current executable location.");
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(registryRoot, false); }
+
+        var root = Path.Combine(Path.GetTempPath(), "switcher-startup-proxy-check-" + Guid.NewGuid().ToString("N"));
+        var originalProxy = NetworkProxy.Current;
+        Directory.CreateDirectory(root);
+        MainWindow? window = null;
+        try {
+            new NetworkProxy().Save(root); NetworkProxy.Load(root);
+            window = new MainWindow(new FixtureClient());
+            Render(window, Path.Combine(output, "startup-proxy-home.png"));
+            var frame = new DispatcherFrame();
+            Exception? failure = null;
+            window.Dispatcher.BeginInvoke(new Action(async () => {
+                try {
+                    var attempts = 0;
+                    var ready = new TaskCompletionSource<string>();
+                    var pending = window.CheckStartupProxyAsync(CancellationToken.None, _ => { attempts++; return ready.Task; });
+                    Assert(!pending.IsCompleted && !window.IsBusy && window.IsEnabled, "Startup proxy checks must not block account management.");
+                    ready.SetResult("代理连接成功：ChatGPT HTTP 200");
+                    await pending;
+                    await window.CheckStartupProxyAsync(CancellationToken.None, _ => { attempts++; return Task.FromResult("unexpected"); });
+                    Assert(attempts == 1, "Each application instance must test the startup proxy once.");
+                    window.Navigate("settings"); window.UpdateLayout();
+                    Assert(All<TextBlock>(window).Any(t => t.Text.Contains("ChatGPT HTTP 200")), "Settings must display the startup test result.");
+                    window.CloseForExit();
+
+                    window = new MainWindow(new FixtureClient()); window.Show();
+                    await window.CheckStartupProxyAsync(CancellationToken.None, _ => Task.FromException<string>(new IOException("fixture unavailable")));
+                    window.UpdateLayout();
+                    Assert(All<TextBlock>(window).Any(t => t.Text.Contains("启动代理检查失败：fixture unavailable")), "Proxy failure must be visible on the home page.");
+                    Render(window, Path.Combine(output, "startup-proxy-failure-zh.png"));
+                    window.CloseForExit();
+
+                    window = new MainWindow(new FixtureClient()); window.Show();
+                    using var canceled = new CancellationTokenSource();
+                    canceled.Cancel();
+                    await window.CheckStartupProxyAsync(canceled.Token, token => Task.FromCanceled<string>(token));
+                    window.UpdateLayout();
+                    Assert(!All<TextBlock>(window).Any(t => t.Text.Contains("启动代理检查失败")), "Exit cancellation must not show a proxy error.");
+                    window.CloseForExit();
+
+                    new NetworkProxy(Enabled: false).Save(root); NetworkProxy.Load(root);
+                    window = new MainWindow(new FixtureClient()); window.Show();
+                    await window.CheckStartupProxyAsync(CancellationToken.None, _ => throw new Exception("A disabled proxy must never be tested."));
+                    window.Navigate("settings"); window.UpdateLayout();
+                    Assert(All<TextBlock>(window).Any(t => t.Text.Contains("已跳过启动检查")), "Disabled proxies must skip startup requests.");
+                }
+                catch (Exception ex) { failure = ex; }
+                finally { frame.Continue = false; }
+            }));
+            Dispatcher.PushFrame(frame);
+            if (failure != null) throw failure;
+        }
+        finally {
+            window?.CloseForExit();
+            originalProxy.Save(root); NetworkProxy.Load(root);
+            SecureFiles.DeleteOwnedDirectory(Path.GetTempPath(), root);
+        }
+        Console.WriteLine("PASS: Chinese/five-hour defaults, isolated startup registration, persisted opt-out and asynchronous startup proxy checks.");
+    }
+
+    private static void VerifyTwoFactorUI(string output)
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(29);
+        var client = new FixtureClient();
+        var main = new MainWindow(client, clock: () => now);
+        TwoFactorWindow Tool() => Application.Current.Windows.OfType<TwoFactorWindow>().Single();
+        T Named<T>(Window window, string name) where T : FrameworkElement => All<T>(window).Single(c => c.Name == name);
+        void Click(Window window, string name) => Named<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try {
+            Render(main, Path.Combine(output, "accounts-2fa-zh.png"));
+            var entry = All<Button>(main).Single(b => AutomationName(b) == "2FA");
+            entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var tool = Tool(); tool.UpdateLayout();
+            Assert(tool.IsVisible && main.IsEnabled && tool.ShowInTaskbar && !tool.Topmost && tool.Icon != null,
+                "2FA must open a nonmodal taskbar window with the application icon.");
+            var input = Named<TextBox>(tool, "TwoFactorSecret");
+            var code = Named<TextBlock>(tool, "TwoFactorCode");
+            var copy = Named<Button>(tool, "CopyTwoFactorCode");
+            Assert(input.Text == "" && !copy.IsEnabled && tool.IsTimerRunning, "2FA must start empty with a running refresh timer.");
+            tool.WindowState = WindowState.Minimized;
+            entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(ReferenceEquals(tool, Tool()) && tool.WindowState == WindowState.Normal, "Repeated open must restore the same window.");
+            input.Text = "ER5HB5I72UDKN4VTRQI4HOLHYS7HHEZ2";
+            Assert(code.Text == "132976" && copy.IsEnabled && Named<ProgressBar>(tool, "TwoFactorProgress").Value == 1,
+                "A valid secret must immediately display its code and remaining time.");
+            now = now.AddSeconds(1);
+            var frame = new DispatcherFrame();
+            var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            wait.Tick += (_, _) => { wait.Stop(); frame.Continue = false; };
+            wait.Start(); Dispatcher.PushFrame(frame);
+            Assert(code.Text == "766595" && Named<ProgressBar>(tool, "TwoFactorProgress").Value == 30,
+                "The time-step boundary must refresh the code and countdown.");
+            now = DateTimeOffset.FromUnixTimeSeconds(20000000000); tool.RefreshCode();
+            Assert(code.Text == "803698", "Refresh must recover directly after sleep or a large clock change.");
+            now = DateTimeOffset.FromUnixTimeSeconds(29); tool.RefreshCode();
+            Assert(code.Text == "132976", "Refresh must also handle a clock adjustment backwards.");
+            input.Text = "invalid!";
+            Assert(code.Text == "------" && !copy.IsEnabled && Named<ProgressBar>(tool, "TwoFactorProgress").Value == 0
+                && Named<TextBlock>(tool, "TwoFactorStatus").Text.Contains("无效"), "Invalid input must remove all old code state.");
+            input.Text = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+            Render(tool, Path.Combine(output, "two-factor-zh.png"));
+            Click(tool, "ClearTwoFactorSecret");
+            Assert(input.Text == "" && code.Text == "------" && !copy.IsEnabled && !input.CanUndo, "Clear must reset the input and code without retaining an undo copy.");
+            input.Text = "MY======";
+            main.Close();
+            Assert(!main.IsVisible && tool.IsVisible && tool.IsTimerRunning, "Hiding the main window must leave the tool usable.");
+            tool.Close();
+            Assert(input.Text == "" && code.Text == "------" && !tool.IsTimerRunning, "Closing must clear secrets and stop the timer.");
+            main.OpenTwoFactorWindow(); var reopened = Tool(); reopened.UpdateLayout();
+            Assert(!ReferenceEquals(tool, reopened) && Named<TextBox>(reopened, "TwoFactorSecret").Text == "", "Reopening must create an empty tool.");
+            main.CloseForExit();
+            Assert(!reopened.IsVisible && !reopened.IsTimerRunning, "Application exit must close the tool and its timer.");
+        }
+        finally {
+            foreach (var tool in Application.Current.Windows.OfType<TwoFactorWindow>().ToArray()) tool.Close();
+            if (Application.Current.Windows.OfType<MainWindow>().Contains(main)) main.CloseForExit();
+        }
+
+        string? copied = null;
+        var clipboardBusy = false;
+        var copyTool = new TwoFactorWindow((zh, en) => en, () => now, value => {
+            if (clipboardBusy) throw new System.Runtime.InteropServices.ExternalException("Clipboard busy");
+            copied = value;
+        });
+        try {
+            copyTool.Show(); copyTool.UpdateLayout();
+            Named<TextBox>(copyTool, "TwoFactorSecret").Text = "ER5HB5I72UDKN4VTRQI4HOLHYS7HHEZ2";
+            now = DateTimeOffset.FromUnixTimeSeconds(30);
+            Click(copyTool, "CopyTwoFactorCode");
+            Assert(copied == "766595" && Named<TextBlock>(copyTool, "TwoFactorStatus").Text == "Code copied.",
+                "Copy must recompute at click time, even before the timer refreshes.");
+            clipboardBusy = true;
+            Click(copyTool, "CopyTwoFactorCode");
+            Assert(Named<TextBlock>(copyTool, "TwoFactorStatus").Text.Contains("Clipboard unavailable"), "Clipboard failure must allow retry.");
+            clipboardBusy = false;
+            Click(copyTool, "CopyTwoFactorCode");
+            now = now.AddSeconds(4); copyTool.RefreshCode();
+            Assert(Named<TextBlock>(copyTool, "TwoFactorStatus").Text == "", "Copy feedback must expire.");
+            Named<TextBox>(copyTool, "TwoFactorSecret").Text = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+            Render(copyTool, Path.Combine(output, "two-factor-en.png"));
+        }
+        finally { copyTool.Close(); }
+        Console.WriteLine("PASS: 2FA window reuse, code refresh, validation, clipboard feedback, cleanup and main-window independence.");
+
+        static string AutomationName(DependencyObject value) => System.Windows.Automation.AutomationProperties.GetName(value);
     }
 
     private static void VerifyHomeSearchUI(string output)
@@ -597,7 +770,7 @@ internal static class Program
                     "loaded", SubscriptionView: personalSub),
                 new(new(Guid.Parse("22222222-2222-2222-2222-222222222222"), "Studio", "studio@example.test"), "S", new(56, time.AddHours(1), 68, time.AddHours(-1)), null,
                     SubscriptionView: studioSub)
-            ], id, new("simplifiedChinese"), false, false, true, null, new() {
+            ], id, new("simplifiedChinese", ShowsFiveHourUsage: false), false, false, true, null, new() {
                 ["usage"] = "用量", ["resets"] = "重置于", ["reset_credits"] = "重置次数", ["unknown"] = "未知", ["left"] = "% 剩余", ["manage"] = "管理账号", ["settings"] = "设置", ["quit"] = "退出应用",
                 ["subscription_live_pending"] = "订阅日期：待同步", ["subscription_live_until"] = "有效至 %@",
                 ["subscription_live_active"] = "订阅已生效", ["subscription_live_inactive"] = "无有效订阅",

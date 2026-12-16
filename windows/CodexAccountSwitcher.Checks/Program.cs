@@ -2,6 +2,11 @@ using System.Security.AccessControl;
 using CodexAccountSwitcher.Checks;
 using CodexAccountSwitcher.Core;
 
+if (args.FirstOrDefault() == "totp") {
+    TotpChecks.Run();
+    return 0;
+}
+
 if (args.FirstOrDefault() == "release-manifest") {
     var manifest = await File.ReadAllTextAsync(args[1]);
     var update = WindowsUpdater.ParseAndVerifyManifest(manifest, new Version(0, 0, 0));

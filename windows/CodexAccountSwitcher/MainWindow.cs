@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer stalenessTimer;
     private readonly List<ComboBox> activeComboBoxes = [];
     private ScrollViewer? scrollViewer;
+    private TwoFactorWindow? twoFactorWindow;
     private string page = "accounts";
     private AccountRow? target;
     private string? localError;
@@ -36,6 +37,9 @@ public sealed partial class MainWindow : Window
     private bool proxyDraftEnabled = NetworkProxy.Current.Enabled;
     private string proxyDraftAddress = NetworkProxy.Current.Address;
     private string? proxyStatus;
+    private string? startupProxyError;
+    private bool startupProxyChecked;
+    private bool startupProxyChecking;
     public bool IsBusy => client.State.IsMutating || proxyOperation;
     public string CurrentPage => page;
     internal string DataPath => dataPath;
@@ -90,7 +94,7 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         };
-        Closed += (_, _) => { stalenessTimer.Stop(); client.Changed -= OnExternalChanged; this.native.Changed -= OnExternalChanged; };
+        Closed += (_, _) => { twoFactorWindow?.Close(); stalenessTimer.Stop(); client.Changed -= OnExternalChanged; this.native.Changed -= OnExternalChanged; };
         Render();
     }
 
@@ -119,6 +123,17 @@ public sealed partial class MainWindow : Window
     }
 
     public void CloseForExit() { closingForExit = true; Close(); }
+
+    internal void OpenTwoFactorWindow()
+    {
+        if (twoFactorWindow == null) {
+            twoFactorWindow = new TwoFactorWindow(P, clock);
+            twoFactorWindow.Closed += (_, _) => twoFactorWindow = null;
+        }
+        twoFactorWindow.Show();
+        if (twoFactorWindow.WindowState == WindowState.Minimized) twoFactorWindow.WindowState = WindowState.Normal;
+        twoFactorWindow.Activate();
+    }
 
     public void OpenWindow()
     {
@@ -163,6 +178,13 @@ public sealed partial class MainWindow : Window
         activeComboBoxes.Clear();
         searchBox = null;
         var body = new StackPanel();
+        if (startupProxyError != null && page == "accounts") {
+            var warning = Text(startupProxyError, 11, muted: true);
+            warning.TextWrapping = TextWrapping.Wrap;
+            var row = Pair(warning, Button(P("网络代理", "Network proxy"), () => Navigate("settings")));
+            row.Margin = new Thickness(20, 12, 20, 0);
+            body.Children.Add(row);
+        }
         if (State.Error != null || localError != null) {
             var message = Text(localError ?? State.Error!, 11, muted: true); message.TextWrapping = TextWrapping.Wrap;
             var box = Pair(message, Button("×", () => { localError = null; _ = Run("dismissError"); Render(preserveScroll: true); }));
@@ -172,6 +194,11 @@ public sealed partial class MainWindow : Window
             var commands = new StackPanel { Orientation = Orientation.Horizontal };
             commands.Children.Add(Button(T("manage"), () => Navigate("manage"), "\uE716"));
             commands.Children.Add(HomeSearchButton());
+            var twoFactor = Button("2FA", OpenTwoFactorWindow);
+            twoFactor.Margin = new Thickness(8, 0, 0, 0);
+            twoFactor.ToolTip = P("2FA 双因素认证码生成器", "2FA code generator");
+            twoFactor.IsEnabled = true;
+            commands.Children.Add(twoFactor);
             var settings = Button("", () => Navigate("settings"), "\uE713");
             settings.Margin = new Thickness(8, 0, 0, 0); settings.ToolTip = T("settings");
             AutomationProperties.SetName(settings, T("settings"));
@@ -533,7 +560,7 @@ public sealed partial class MainWindow : Window
         proxyHint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(proxyHint);
         var proxyButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 8) };
         var testProxy = Button(P("测试代理", "Test proxy"), async () => await TestProxyAsync());
-        testProxy.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling;
+        testProxy.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling && !startupProxyChecking;
         proxyButtons.Children.Add(testProxy);
         var saveProxy = Button(P("保存并重启软件", "Save and restart Switcher"), async () => await SaveProxyAsync());
         saveProxy.Margin = new Thickness(8, 0, 0, 0);
@@ -601,12 +628,40 @@ public sealed partial class MainWindow : Window
         finally { proxyOperation = false; Render(preserveScroll: true); }
     }
 
+    internal async Task CheckStartupProxyAsync(System.Threading.CancellationToken cancellationToken,
+        Func<System.Threading.CancellationToken, Task<string>>? test = null)
+    {
+        if (startupProxyChecked) return;
+        startupProxyChecked = true;
+        var policy = NetworkProxy.Current;
+        if (!policy.Enabled) {
+            proxyStatus = P("代理已关闭，已跳过启动检查。", "Proxy disabled; startup check skipped.");
+            OnExternalChanged();
+            return;
+        }
+        startupProxyChecking = true;
+        proxyStatus = P("正在检查启动代理连接…", "Checking proxy connection…");
+        OnExternalChanged();
+        try {
+            proxyStatus = await (test ?? policy.TestAsync)(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
+        catch (Exception ex) {
+            startupProxyError = P("启动代理检查失败：", "Startup proxy check failed: ") + ex.Message;
+            proxyStatus = startupProxyError;
+        }
+        finally {
+            startupProxyChecking = false;
+            if (!cancellationToken.IsCancellationRequested) OnExternalChanged();
+        }
+    }
+
     private async Task TestProxyAsync()
     {
-        if (IsBusy || State.IsAddingAccount || native.IsInstalling) return;
+        if (IsBusy || State.IsAddingAccount || native.IsInstalling || startupProxyChecking) return;
         var policy = new NetworkProxy(proxyDraftEnabled, proxyDraftAddress);
         proxyOperation = true; proxyStatus = P("正在测试…", "Testing…"); Render(preserveScroll: true);
-        try { proxyStatus = await policy.TestAsync(); }
+        try { proxyStatus = await policy.TestAsync(); startupProxyError = null; }
         catch (Exception ex) { proxyStatus = P("代理测试失败：", "Proxy test failed: ") + ex.Message; }
         finally { proxyOperation = false; Render(preserveScroll: true); }
     }

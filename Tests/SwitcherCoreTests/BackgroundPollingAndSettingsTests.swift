@@ -5,6 +5,17 @@ import Testing
 
 @MainActor
 struct BackgroundPollingAndSettingsTests {
+    @Test func defaultPreferencesUseChineseAndShowFiveHourUsage() throws {
+        #expect(AppSettings.default.language == .simplifiedChinese)
+        #expect(AppSettings.default.showsFiveHourUsage)
+        let missing = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(missing == .default)
+        let saved = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"language":"english","showsFiveHourUsage":false}"#.utf8))
+        #expect(saved.language == .english)
+        #expect(!saved.showsFiveHourUsage)
+        #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(saved)) == saved)
+    }
+
     @Test func slowUsageReadAcrossPollTicksContinuesPollingWithoutOverlap() async throws {
         let fixture = try PollingFixture()
         defer { fixture.clean() }

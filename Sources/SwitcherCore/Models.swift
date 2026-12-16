@@ -37,7 +37,7 @@ extension String {
 }
 
 public enum SwitcherVersion {
-    public static let current = "0.2.7"
+    public static let current = "0.2.8"
 }
 
 public struct AccountProfile: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -206,16 +206,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public static let lowUsageThresholdRange = 1...99
 
     public static let `default` = AppSettings(
-        language: .system,
+        language: .simplifiedChinese,
         showsMenuBarPercentage: true,
-        showsFiveHourUsage: false,
+        showsFiveHourUsage: true,
         statusBarUsageWindow: .fiveHour
     )
 
     public init(
         language: AppLanguage,
         showsMenuBarPercentage: Bool = true,
-        showsFiveHourUsage: Bool = false,
+        showsFiveHourUsage: Bool = true,
         statusBarUsageWindow: StatusBarUsageWindow = .fiveHour,
         autoResetEnabled: Bool = false,
         popoverAccountRows: PopoverAccountRows = .three,
@@ -232,7 +232,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .simplifiedChinese
         showsMenuBarPercentage = try container.decodeIfPresent(
             Bool.self,
             forKey: .showsMenuBarPercentage
@@ -240,7 +240,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         showsFiveHourUsage = try container.decodeIfPresent(
             Bool.self,
             forKey: .showsFiveHourUsage
-        ) ?? false
+        ) ?? true
         statusBarUsageWindow = try container.decodeIfPresent(
             StatusBarUsageWindow.self,
             forKey: .statusBarUsageWindow

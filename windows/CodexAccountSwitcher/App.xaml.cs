@@ -39,6 +39,7 @@ public partial class App : Application
     private DispatcherTimer? updates;
     private bool exiting;
     private bool updatingRestart;
+    private readonly CancellationTokenSource startupProxyCancellation = new();
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -74,6 +75,7 @@ public partial class App : Application
             NetworkProxy.Load(dataPath);
             client = new CoreClient(HostRuntime.Resolve(Assembly.GetExecutingAssembly()), dataPath);
             native = new NativeSettings();
+            native.InitializeLaunchAtLogin();
             var launchedInBackground = e.Args.Contains("--background");
             var restartHooks = new UpdateRestartHooks(TryBeginUpdateRestart, CancelUpdateRestartReservation, CompleteUpdateRestartAsync);
             window = new MainWindow(client, native, restartHooks, dataPath, updatesRoot, launchedInBackground); MainWindow = window;
@@ -97,6 +99,7 @@ public partial class App : Application
             };
             client.Changed += RefreshTray;
             client.LowUsage += ShowLowUsageNotification;
+            _ = window.CheckStartupProxyAsync(startupProxyCancellation.Token);
             await client.InitializeAsync();
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
             if (!launchedInBackground) window.OpenWindow();
@@ -157,6 +160,7 @@ public partial class App : Application
     private async Task ReleaseRuntimeAsync()
     {
         exiting = true;
+        startupProxyCancellation.Cancel();
         updates?.Stop();
         updates = null;
         activationListener?.Unregister(null);
@@ -279,6 +283,8 @@ public partial class App : Application
             var host = HostRuntime.Resolve(Assembly.GetExecutingAssembly());
             await using var core = new CoreClient(host, Path.Combine(root, "data"), Path.Combine(root, "active"));
             await core.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            if (core.State.Settings.Language != "simplifiedChinese" || !core.State.Settings.ShowsFiveHourUsage)
+                throw new IOException("Fresh settings must default to Simplified Chinese and five-hour usage.");
             await core.CommandAsync("fiveHour", value: true).WaitAsync(TimeSpan.FromSeconds(10));
             if (!File.Exists(Path.Combine(root, "data", "settings.json"))) throw new IOException("Shared settings were not persisted.");
             if (File.Exists(Path.Combine(root, "active", "auth.json"))) throw new IOException("Empty startup created an unexpected credential.");
