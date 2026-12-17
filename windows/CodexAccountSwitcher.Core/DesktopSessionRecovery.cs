@@ -39,16 +39,7 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
             if (!Directory.Exists(sessions)) { Status = "没有需要自动继续的客户端会话。"; return; }
             await transport.PrepareAsync(ct);
             var loaded = await transport.LoadedThreadIDsAsync(ct);
-            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            var paths = new Dictionary<Guid, string>();
-            foreach (var file in Directory.EnumerateFiles(sessions, "*.jsonl", options))
-            {
-                ct.ThrowIfCancellationRequested();
-                var name = Path.GetFileNameWithoutExtension(file);
-                if (name.Length < 36 || !Guid.TryParse(name[^36..], out var fileID) || !loaded.Contains(fileID)) continue;
-                if (!paths.TryGetValue(fileID, out var previous) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(previous))
-                    paths[fileID] = file;
-            }
+            var paths = await FindTranscriptPathsAsync(sessions, loaded, ct);
             var found = new List<DesktopResumeTarget>();
             foreach (var (fileID, file) in paths)
             {
@@ -58,7 +49,10 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
                     found.Add(new(state.ThreadID, file, state.TurnID, Guid.NewGuid().ToString()));
             }
             targets = found.DistinctBy(t => t.ThreadID).ToArray();
-            if (targets.Length == 0) { Status = "没有需要自动继续的客户端会话。"; return; }
+            if (targets.Length == 0) {
+                Status = $"没有需要自动继续的客户端会话。已识别 {loaded.Count} 个客户端加载的会话，找到 {paths.Count} 份会话记录；已完成或手动停止的会话不会继续。";
+                return;
+            }
             Status = $"已记录 {targets.Length} 个待继续的客户端会话。";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -81,7 +75,7 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
             ct.ThrowIfCancellationRequested();
             try
             {
-                var before = await ReadTranscriptAsync(target.Path, ct);
+                var before = await ReadLatestTranscriptAsync(target, ct);
                 if (before == null || !before.NeedsResume || before.TurnID != target.TurnID)
                 { skipped++; continue; } // Completed or changed while the desktop was closing.
                 await transport.EnqueueAsync(target, ct);
@@ -91,9 +85,11 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
                 var observed = false;
                 while (timer.Elapsed < timeout)
                 {
-                    var after = await ReadTranscriptAsync(target.Path, ct);
+                    var after = await ReadLatestTranscriptAsync(target, ct);
                     // A new persisted task_started/complete is evidence of actual execution.
-                    if (after is { ExecutionObserved: true } && after.TurnID != before.TurnID && after.Length > before.Length)
+                    // Reopening under another account may create a shorter new
+                    // rollout file. A different persisted turn is the evidence.
+                    if (after is { ExecutionObserved: true } && after.TurnID != before.TurnID)
                     { observed = true; break; }
                     await Task.Delay(TimeSpan.FromMilliseconds(400), ct);
                 }
@@ -114,6 +110,47 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
         _ => "无法准备队列或读取会话，请在原会话中手动继续。"
     };
 
+    private async Task<TranscriptState?> ReadLatestTranscriptAsync(DesktopResumeTarget target, CancellationToken ct)
+    {
+        var paths = await FindTranscriptPathsAsync(Path.Combine(codexHome, "sessions"), new HashSet<Guid> { target.ThreadID }, ct);
+        return paths.TryGetValue(target.ThreadID, out var path) ? await ReadTranscriptAsync(path, ct) : null;
+    }
+
+    internal static async Task<Dictionary<Guid, string>> FindTranscriptPathsAsync(
+        string sessions, IReadOnlySet<Guid> loaded, CancellationToken ct)
+    {
+        var paths = new Dictionary<Guid, string>();
+        if (loaded.Count == 0 || !Directory.Exists(sessions)) return paths;
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var file in Directory.EnumerateFiles(sessions, "*.jsonl", options)) {
+            ct.ThrowIfCancellationRequested();
+            try {
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                    4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                using var reader = new StreamReader(stream, Encoding.UTF8, true, 4096);
+                var header = await reader.ReadLineAsync(ct);
+                if (header == null) continue;
+                using var meta = JsonDocument.Parse(header);
+                // session_meta is authoritative. Filenames may end with a rollout
+                // UUID after migration and need not end with the thread UUID.
+                if (DesktopThreadID(meta.RootElement) is not { } id || !loaded.Contains(id)) continue;
+                if (!paths.TryGetValue(id, out var previous) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(previous))
+                    paths[id] = file;
+            }
+            catch (JsonException) { /* Ignore unrelated or partially written session headers. */ }
+            catch (FileNotFoundException) { /* A desktop migration may replace a file while scanning. */ }
+        }
+        return paths;
+    }
+
+    private static Guid? DesktopThreadID(JsonElement meta)
+    {
+        if (meta.ValueKind != JsonValueKind.Object || Text(meta, "type") != "session_meta" || !meta.TryGetProperty("payload", out var payload)
+            || payload.ValueKind != JsonValueKind.Object) return null;
+        if (Text(payload, "source") != "vscode" || Text(payload, "originator") is not ("Codex Desktop" or "codex_desktop")) return null;
+        return Guid.TryParse(Text(payload, "id"), out var id) ? id : null;
+    }
+
     internal static async Task<TranscriptState?> ReadTranscriptAsync(string path, CancellationToken ct)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
@@ -123,11 +160,8 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
         var header = await reader.ReadLineAsync(ct);
         if (header == null) return null;
         using var meta = JsonDocument.Parse(header);
-        if (meta.RootElement.GetProperty("type").GetString() != "session_meta") return null;
-        var payload = meta.RootElement.GetProperty("payload");
         // VS Code uses the same source kind. Require the desktop's own originator as well.
-        if (Text(payload, "source") != "vscode" || Text(payload, "originator") is not ("Codex Desktop" or "codex_desktop")) return null;
-        if (!Guid.TryParse(Text(payload, "id"), out var id)) return null;
+        if (DesktopThreadID(meta.RootElement) is not { } id) return null;
 
         // Search backwards in bounded chunks. Long turns can place task_started far before the tail.
         const int chunkSize = 1024 * 1024;

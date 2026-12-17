@@ -11,8 +11,13 @@ if (args.FirstOrDefault() == "desktop-resume") {
     await DesktopResumeChecks.RunAsync();
     return 0;
 }
-if (args.FirstOrDefault() == "desktop-resume-live" && args.Length == 2) {
-    await DesktopResumeChecks.RunLiveAsync(args[1]);
+
+if (args.FirstOrDefault() == "desktop-resume-inspect") {
+    await DesktopResumeChecks.InspectAsync();
+    return 0;
+}
+if (args.FirstOrDefault() == "desktop-resume-live" && args.Length is 2 or 3) {
+    await DesktopResumeChecks.RunLiveAsync(args[1], allowUnloaded: args.Contains("--cold"));
     return 0;
 }
 
