@@ -304,6 +304,7 @@ internal static partial class Program
             VerifyStartupSettingsUI(output);
             VerifyLogsUI(output);
             VerifyBackgroundRefresh(output);
+            VerifyManualRefresh(output);
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
             BatchLoginUiChecks.Run(client);
             Console.WriteLine("PASS: native taskbar window, focus persistence, compact home, full-row confirmation, management, immediate settings and optional five-hour usage.");
@@ -883,6 +884,7 @@ internal static partial class Program
         public event Action? Changed;
         public void RaiseChanged() => Changed?.Invoke();
         public List<string> Commands { get; } = [];
+        public Func<string, Task>? CommandHandler { get; set; }
         public AccountSnapshot State { get; set; }
         public ApplicationLog MessageLog { get; set; } = new();
         public string? DesktopResumeStatus { get; set; }
@@ -960,7 +962,8 @@ internal static partial class Program
         }
         public Task CommandAsync(string command, Guid? accountID = null, bool? value = null, string? language = null,
             Guid? targetAccountID = null) {
-            Commands.Add(command + ":" + (language ?? value?.ToString())); return Task.CompletedTask;
+            Commands.Add(command + ":" + (language ?? value?.ToString()));
+            return CommandHandler?.Invoke(command) ?? Task.CompletedTask;
         }
     }
 }

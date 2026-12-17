@@ -2,16 +2,103 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using CodexAccountSwitcher;
 using CodexAccountSwitcher.Core;
 
 internal static partial class Program
 {
+    private static void VerifyManualRefresh(string output)
+    {
+        var client = new FixtureClient();
+        var settings = FixtureSettings("ManualRefresh");
+        var window = new MainWindow(client, native: settings) { MaxHeight = 360 };
+        Button Refresh() {
+            window.UpdateLayout();
+            return All<Button>(window).Single(button => AutomationName(button) == "刷新账号信息");
+        }
+        try {
+            window.Show(); window.UpdateLayout();
+            foreach (var page in new[] { "accounts", "manage" }) {
+                window.Navigate(page); window.UpdateLayout();
+                var completion = new TaskCompletionSource();
+                client.CommandHandler = _ => completion.Task;
+                var button = Refresh();
+                Assert(button.IsEnabled, "Home and management must expose an enabled manual refresh button.");
+                var bounds = button.TranslatePoint(new Point(), window);
+                Assert(bounds.X >= 0 && bounds.X + button.ActualWidth <= window.ActualWidth,
+                    "Refresh must fit inside the compact window.");
+                Assert(All<TextBlock>(button).Count() == 1 && All<TextBlock>(button).Single().Text == "\uE72C",
+                    "Refresh must show only the refresh icon.");
+                if (page == "accounts") {
+                    var manage = All<Button>(window).Single(item => AutomationName(item) == "管理账号");
+                    var search = All<Button>(window).Single(item => AutomationName(item) == "搜索账号");
+                    Assert(bounds.X >= manage.TranslatePoint(new Point(), window).X + manage.ActualWidth
+                        && bounds.X + button.ActualWidth <= search.TranslatePoint(new Point(), window).X
+                        && Math.Abs(bounds.Y - search.TranslatePoint(new Point(), window).Y) < 1,
+                        "Refresh must sit in the top toolbar between Manage and Search.");
+                }
+                var before = client.Commands.Count;
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Assert(client.Commands.Count == before + 1 && client.Commands.Last() == "refresh:",
+                    "Refresh must query the backend, not just redraw cached account data.");
+                Assert(!Refresh().IsEnabled && All<TextBlock>(Refresh()).Single().RenderTransform is System.Windows.Media.RotateTransform { HasAnimatedProperties: true },
+                    "Refresh must stay disabled and spin its icon until the backend finishes.");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.RefreshUsage();
+                Assert(client.Commands.Count == before + 1, "Repeated refresh requests must share the pending operation.");
+                window.Navigate(page == "accounts" ? "manage" : "accounts");
+                Assert(!Refresh().IsEnabled, "Navigating between account pages must retain refresh progress.");
+                client.State = client.State with { Accounts = client.State.Accounts.Select((row, index) => index == 0
+                    ? row with { Usage = row.Usage! with { RemainingPercent = 37, FiveHourRemainingPercent = 37 } } : row).ToArray() };
+                completion.SetResult(); PumpBackground(); window.UpdateLayout();
+                Assert(Refresh().IsEnabled && !All<TextBlock>(Refresh()).Single().RenderTransform.HasAnimatedProperties,
+                    "Refresh must become available again after completion.");
+            }
+            window.Navigate("accounts"); window.UpdateLayout();
+            Assert(All<TextBlock>(window).Any(text => text.Text.Contains("37%")), "Refreshed quota must reach the account list.");
+            var pendingDraftRefresh = new TaskCompletionSource();
+            client.CommandHandler = _ => pendingDraftRefresh.Task;
+            Refresh().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.Navigate("manage"); window.UpdateLayout();
+            All<Button>(window).First(button => AutomationName(button) == "编辑账号资料")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            All<TextBox>(window).Single().Text = "刷新期间的未保存草稿";
+            pendingDraftRefresh.SetResult(); PumpBackground(); window.UpdateLayout();
+            Assert(window.CurrentPage == "note" && All<TextBox>(window).Single().Text == "刷新期间的未保存草稿",
+                "Finishing a refresh must preserve an account editor draft opened during the request.");
+            window.Navigate("accounts");
+            settings.CompactAccountView = true; PumpBackground(); window.UpdateLayout();
+            Assert(Refresh().IsEnabled, "Manual refresh must also be available in compact view.");
+            client.CommandHandler = _ => Task.FromException(new IOException("模拟刷新连接失败"));
+            Refresh().RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); PumpBackground();
+            Assert(Refresh().IsEnabled && client.MessageLog.Read().Any(entry => entry.Message.Contains("模拟刷新连接失败")),
+                "A failed refresh must release the button and record the error in logs.");
+            foreach (var state in new[] {
+                client.State with { IsMutating = true },
+                client.State with { IsAddingAccount = true }
+            }) {
+                client.State = state; client.RaiseChanged(); PumpBackground();
+                Assert(!Refresh().IsEnabled, "Account mutation and login must prevent manual refresh.");
+            }
+            client.State = client.State with { IsMutating = false, IsAddingAccount = false };
+            client.RaiseChanged(); PumpBackground();
+            Render(window, Path.Combine(output, "accounts-manual-refresh-zh.png"));
+        }
+        finally { window.CloseForExit(); }
+        Console.WriteLine("PASS: manual account refresh, pending state across navigation, duplicate suppression, live quotas, failure recovery and operation locks.");
+    }
+
     private static void VerifyBackgroundRefresh(string output)
     {
+        VerifyQuotaPresentationUpdates();
         var client = new FixtureClient();
         var template = client.State.Accounts[0];
         client.State = client.State with { Accounts = Enumerable.Range(0, 15).Select(index => template with {
@@ -60,6 +147,71 @@ internal static partial class Program
         }
         finally { window.CloseForExit(); }
         Console.WriteLine("PASS: stable window root/viewport/body, unchanged snapshot suppression, coalesced polling, busy controls, live quota values and scroll/size preservation.");
+    }
+
+    private static void VerifyQuotaPresentationUpdates()
+    {
+        var client = new FixtureClient();
+        var now = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.FromHours(8));
+        client.State = client.State with { Settings = client.State.Settings with { ShowsFiveHourUsage = true } };
+        var settings = FixtureSettings("QuotaPresentation");
+        var window = new MainWindow(client, native: settings, clock: () => now);
+        byte[] Pixels() {
+            PumpBackground(); window.UpdateLayout();
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth * 2), (int)Math.Ceiling(window.ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
+            var visual = new DrawingVisual();
+            using (var drawing = visual.RenderOpen()) drawing.DrawRectangle(new VisualBrush(window), null, new Rect(0, 0, window.ActualWidth, window.ActualHeight));
+            bitmap.Render(visual);
+            var data = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
+            bitmap.CopyPixels(data, bitmap.PixelWidth * 4, 0);
+            return data;
+        }
+        try {
+            window.Show(); PumpBackground(); window.UpdateLayout();
+            foreach (var compact in new[] { false, true }) {
+                settings.CompactAccountView = compact; window.RefreshIfVisible(); PumpBackground(); window.UpdateLayout();
+                var rows = All<Button>(window).Where(button => button.Style == window.FindResource("AccountRow")).ToArray();
+                var title = All<TextBlock>(rows[0]).First(text => text.FontSize == 14);
+                var unloaded = 0;
+                rows[0].Unloaded += (_, _) => unloaded++;
+                Pixels();
+                var before = Pixels();
+                for (var tick = 0; tick < 3; tick++) {
+                    now = now.AddMinutes(1);
+                    client.State = client.State with {
+                        AutomaticSwitchStatus = "当前账号额度充足。",
+                        Accounts = client.State.Accounts.Select(row => row with {
+                            Profile = row.Profile with { LastUsedAt = now },
+                            SubscriptionView = row.SubscriptionView! with { FetchedAt = now, StaleAfter = now.AddHours(1) }
+                        }).ToArray()
+                    };
+                    client.RaiseChanged(); PumpBackground(); window.RefreshIfVisible(); window.UpdateLayout();
+                    Assert(unloaded == 0 && ReferenceEquals(title, All<TextBlock>(rows[0]).First(text => text.FontSize == 14)),
+                        $"Minute checks with fresh metadata must keep account controls attached (compact={compact}, tick={tick}, unloaded={unloaded}, sameTitle={ReferenceEquals(title, All<TextBlock>(rows[0]).First(text => text.FontSize == 14))}).");
+                    var after = Pixels();
+                    Assert(before.SequenceEqual(after), $"Metadata-only minute checks must produce identical pixels (compact={compact}, tick={tick}, changedBytes={before.Zip(after).Count(pair => pair.First != pair.Second)}).");
+                }
+                var tracks = All<Grid>(rows[0]).Where(grid => grid.Tag is int).ToArray();
+                client.State = client.State with { Accounts = client.State.Accounts.Select((row, index) => index == 0
+                    ? row with { Usage = row.Usage! with { RemainingPercent = 27, FiveHourRemainingPercent = 27 } } : row).ToArray() };
+                client.RaiseChanged(); PumpBackground(); window.UpdateLayout();
+                Assert(unloaded == 0 && All<TextBlock>(rows[0]).Any(text => text.Text.Contains("27%")),
+                    "Live quota updates must change the existing row without unloading it.");
+                foreach (var track in tracks) {
+                    Assert((int)track.Tag == 27 && Math.Abs(((Border)track.Children[1]).Width - track.ActualWidth * .27) < .1,
+                        "Existing quota bars must update their fill even when their width is unchanged.");
+                }
+                client.State = client.State with { Accounts = client.State.Accounts.Select((row, index) => index == 0
+                    ? row with { UsageStatus = "stale", UsageError = "模拟网络失败" } : row).ToArray() };
+                client.RaiseChanged(); PumpBackground();
+                Assert(unloaded == 0, "A quota error must update only the presentation, retaining the row.");
+                client.State = client.State with { Accounts = client.State.Accounts.Select(row => row with { UsageStatus = "loaded", UsageError = null }).ToArray() };
+                client.RaiseChanged(); PumpBackground();
+                Assert(unloaded == 0 && rows[0].IsEnabled, "Quota recovery must keep the row attached and usable.");
+            }
+        }
+        finally { window.CloseForExit(); }
+        Console.WriteLine("PASS: pixel-identical minute metadata refresh, attached rows/text, in-place quota bars, compact mode and error recovery.");
     }
 
     private static void PumpBackground()

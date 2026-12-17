@@ -69,6 +69,48 @@ struct AutoSwitchPolicyTests {
 
 @MainActor
 struct AutoSwitchControllerTests {
+    @Test func quotaProbeNeverPublishesBusyStateAndManualEditCancelsIt() async throws {
+        let f = try AutoFixture(); defer { f.clean() }
+        try await f.start()
+        var busySnapshots = 0
+        f.model.onChange = { if f.model.snapshot(includeStrings: false).isMutating { busySnapshots += 1 } }
+        await f.client.blockNextRead()
+        f.gate.allowed = true
+        f.model.requestAutomaticSwitchCheck()
+        await f.client.waitForBlockedRead()
+        #expect(!f.model.isMutating)
+        #expect(!f.model.snapshot(includeStrings: false).isMutating)
+        f.model.refreshWeeklyUsage()
+        let before = await f.client.totalReads
+        await Task.yield()
+        #expect(await f.client.totalReads == before)
+        #expect(busySnapshots == 0)
+        let edit = Task { try await f.model.setAccountNote(id: f.profiles[0].id, note: "manual edit") }
+        // Yield so the edit cancels the blocked probe before its read is released.
+        for _ in 0..<10 { await Task.yield() }
+        await f.client.releaseRead()
+        try await edit.value
+        await f.model.waitForAutomaticSwitchCheck()
+        #expect(f.model.accounts[0].note == "manual edit")
+        #expect(await f.desktop.calls.isEmpty)
+        #expect(!f.model.isMutating)
+    }
+
+    @Test func onlyActualAutomaticHandoffPublishesBusyState() async throws {
+        let f = try AutoFixture(); defer { f.clean() }
+        try await f.start()
+        await f.client.set("a", [quota(80)])
+        var busy = false
+        f.model.onChange = { busy = busy || f.model.snapshot(includeStrings: false).isMutating }
+        f.gate.allowed = true
+        await f.check()
+        #expect(!busy)
+        await f.client.set("a", [quota(0)])
+        await f.check()
+        #expect(busy)
+        #expect(f.model.activeAccountID == f.profiles[1].id)
+    }
+
     @Test func freshDecisionSwitchesAndFinishesTransactionWithoutSelfAwait() async throws {
         let f = try AutoFixture(); defer { f.clean() }
         try await f.start()

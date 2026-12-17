@@ -87,6 +87,8 @@ open class AccountController {
     private let automaticSwitchNow: @Sendable () -> Date
     private var automaticMonitor: Task<Void, Never>?
     private var automaticCheck: Task<Void, Never>?
+    // Quota reads are background work. Only the credential handoff is a UI mutation.
+    private var isCheckingAutomaticQuota = false
     private var automaticInterval: Duration = .seconds(60)
     private var pendingAutomaticCheck = false
     private var automaticRetryAt = Date.distantPast
@@ -237,7 +239,7 @@ open class AccountController {
     }
 
     public func refreshWeeklyUsage() {
-        guard !isMutating, usageRefreshTask == nil else { return }
+        guard !isMutating, !isCheckingAutomaticQuota, usageRefreshTask == nil else { return }
         hasPendingResetCheck = false
         let teardown = usageTeardownTask
         usageRefreshTask = Task { [weak self] in
@@ -577,6 +579,7 @@ open class AccountController {
     }
 
     public func switchAccount(to id: UUID) async {
+        await cancelAutomaticQuotaCheck()
         guard !isMutating, !isAddingAccount else { return }
         isMutating = true
         defer { isMutating = false; refreshWeeklyUsage() }
@@ -647,6 +650,7 @@ open class AccountController {
     }
 
     private func performAddAccount() async {
+        await cancelAutomaticQuotaCheck()
         let id = UUID()
         do {
             let home = try await store.createProfileDirectory(id: id)
@@ -681,6 +685,7 @@ open class AccountController {
 
     /// Awaited login used by the Windows batch adapter. Secrets stay in that adapter.
     public func addAutomatedAccount(expectedEmail: String) async throws -> UUID {
+        await cancelAutomaticQuotaCheck()
         guard !isMutating, !isAddingAccount else { throw AccountStoreError.accountOperationInProgress }
         isAddingAccount = true
         defer { isAddingAccount = false }
@@ -711,6 +716,7 @@ open class AccountController {
     }
 
     public func registerCurrentAccount() async {
+        await cancelAutomaticQuotaCheck()
         guard !isMutating, !isAddingAccount else { return }
         isMutating = true
         defer { isMutating = false; refreshWeeklyUsage() }
@@ -724,6 +730,7 @@ open class AccountController {
     }
 
     public func removeAccount(id: UUID) async {
+        await cancelAutomaticQuotaCheck()
         guard !isMutating, !isAddingAccount else { return }
         isMutating = true
         defer { isMutating = false; refreshWeeklyUsage() }
@@ -743,6 +750,7 @@ open class AccountController {
     }
 
     public func organize(_ change: OrganizationChange) async throws {
+        await cancelAutomaticQuotaCheck()
         guard !isMutating, !isAddingAccount else { throw AccountStoreError.accountOperationInProgress }
         isMutating = true
         defer { isMutating = false; completePendingResetCheckIfNeeded() }
@@ -751,6 +759,7 @@ open class AccountController {
     }
 
     public func setAccountNote(id: UUID, note: String) async throws {
+        await cancelAutomaticQuotaCheck()
         guard !isMutating, !isAddingAccount else { throw AccountStoreError.accountOperationInProgress }
         isMutating = true
         defer { isMutating = false; completePendingResetCheckIfNeeded() }
@@ -762,6 +771,7 @@ open class AccountController {
     }
 
     public func moveAccount(id: UUID, to targetID: UUID) async {
+        await cancelAutomaticQuotaCheck()
         guard !isMutating, !isAddingAccount else { return }
         isMutating = true
         defer { isMutating = false; completePendingResetCheckIfNeeded() }
@@ -886,6 +896,14 @@ open class AccountController {
 
     public func waitForAutomaticSwitchCheck() async { await automaticCheck?.value }
 
+    /// User operations take priority over a read-only quota probe. Never await the
+    /// automatic task once it has entered its switch transaction (including itself).
+    public func cancelAutomaticQuotaCheck() async {
+        guard isCheckingAutomaticQuota, let task = automaticCheck else { return }
+        task.cancel()
+        await task.value
+    }
+
     private func automationNotice(_ key: String, title: String, message: String) {
         guard key != lastAutomaticNotice else { return }
         lastAutomaticNotice = key
@@ -950,10 +968,11 @@ open class AccountController {
               settings.autoSwitch.enabled, isBackgroundUsageRefreshEnabled else { return }
         guard usageRefreshTask == nil else { pendingAutomaticCheck = true; return }
         let configured = settings.autoSwitch
-        isMutating = true
+        isCheckingAutomaticQuota = true
         var attemptedSwitch = false
         defer {
-            isMutating = false
+            isCheckingAutomaticQuota = false
+            if attemptedSwitch { isMutating = false }
             if attemptedSwitch { refreshWeeklyUsage() }
         }
         do {
@@ -999,7 +1018,9 @@ open class AccountController {
                 return
             }
             guard settings.autoSwitch == configured, activeAccountID == original.id,
-                  !automaticSwitchSuspended, !Task.isCancelled else { return }
+                  !automaticSwitchSuspended, !Task.isCancelled, !isMutating, !isAddingAccount else { return }
+            isCheckingAutomaticQuota = false
+            isMutating = true
             automaticSwitchStatus = "正在自动切换到 \(target.preferredTitle)…"
             attemptedSwitch = true
             if await performSwitchAccount(to: targetID) {
@@ -1141,7 +1162,7 @@ open class AccountController {
             guard !Task.isCancelled, let self else { return }
             self.resetExpiryTask = nil
             guard self.isBackgroundUsageRefreshEnabled, self.settings.autoResetEnabled else { return }
-            if self.isMutating || self.usageRefreshTask != nil {
+            if self.isMutating || self.isCheckingAutomaticQuota || self.usageRefreshTask != nil {
                 self.hasPendingResetCheck = true
             } else {
                 self.refreshWeeklyUsage()

@@ -215,6 +215,7 @@ final class Host {
         }
         switch request.command {
         case "beginBatch":
+            await model.cancelAutomaticQuotaCheck()
             guard !batchActive, !model.isAddingAccount, !model.isMutating else { throw HostError.message("已有账号操作正在进行。") }
             batchActive = true
             model.automaticSwitchSuspended = true
@@ -224,7 +225,10 @@ final class Host {
             model.automaticSwitchSuspended = false
         case "cancelAutomated":
             if let operationID = request.operationID, operationID == automatedOperationID { commands[operationID]?.cancel() }
-        case "refresh": model.refreshWeeklyUsage()
+        case "refresh":
+            await model.cancelAutomaticQuotaCheck()
+            model.refreshWeeklyUsage()
+            await model.waitForWeeklyUsageRefresh()
         case "add": model.addAccount()
         case "cancelAdd": model.cancelAddingAccount()
         case "register": await model.registerCurrentAccount()

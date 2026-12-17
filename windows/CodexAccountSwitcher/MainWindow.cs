@@ -9,6 +9,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using CodexAccountSwitcher.Core;
 
@@ -33,9 +34,12 @@ public sealed partial class MainWindow : Window
     private StackPanel? pageBody;
     private bool externalRefreshQueued;
     private string? renderedAccountSignature;
+    private string? renderedAccountStructure;
+    private readonly Dictionary<Guid, StackPanel> accountDetails = [];
     private TwoFactorWindow? twoFactorWindow;
     private BatchLoginWindow? batchLoginWindow;
     private bool automatedBatchBusy;
+    private bool refreshingAccounts;
     private string page = "accounts";
     private AccountRow? target;
     private string? localError;
@@ -127,7 +131,7 @@ public sealed partial class MainWindow : Window
         var now = clock();
         return JsonSerializer.Serialize(new {
             page, State.Accounts, State.ActiveAccountID, State.IsAddingAccount, State.ActiveIdentityConfirmed,
-            State.Settings.ShowsFiveHourUsage, State.Tags, State.Groups, IsBusy,
+            State.Settings.ShowsFiveHourUsage, State.Tags, State.Groups, IsBusy, refreshingAccounts,
             native.CompactAccountView, native.IsInstalling, Update = native.AvailableUpdate?.Version.ToString(),
             Proxy = NetworkProxy.Current.Enabled, Surface = B("Surface").ToString(),
             Dates = State.Accounts.Select(row => new {
@@ -144,6 +148,8 @@ public sealed partial class MainWindow : Window
         CaptureMessages();
         if (page is "note" or "categories" || organizationDialogOpen) return;
         if (page is "accounts" or "manage" && renderedAccountSignature == AccountVisualSignature()) return;
+        if (IsVisible && !isDragging && !activeComboBoxes.Any(box => box.IsDropDownOpen)
+            && TryUpdateAccountDetails()) return;
         if (Keyboard.FocusedElement is TextBox focused) {
             if (ReferenceEquals(focused, searchBox) && !searchCompositionActive) {
                 var start = focused.SelectionStart;
@@ -194,7 +200,36 @@ public sealed partial class MainWindow : Window
         Activate();
         RefreshUsage();
     }
-    internal void RefreshUsage() => _ = Run("refresh");
+    internal void RefreshUsage() => _ = RefreshAccountsAsync();
+    private async Task RefreshAccountsAsync()
+    {
+        if (refreshingAccounts || IsBusy || State.IsAddingAccount || native.IsInstalling) return;
+        refreshingAccounts = true;
+        OnExternalChanged();
+        try { await client.CommandAsync("refresh"); }
+        catch (Exception ex) { localError = ex.Message; }
+        finally {
+            refreshingAccounts = false;
+            if (!closingForExit) OnExternalChanged();
+        }
+    }
+    private Button RefreshAccountsButton()
+    {
+        var button = Button("", RefreshUsage, "\uE72C");
+        button.Padding = new Thickness(8, 6, 8, 6);
+        button.IsEnabled &= !refreshingAccounts && !State.IsAddingAccount && !native.IsInstalling;
+        button.ToolTip = refreshingAccounts ? "正在刷新账号信息…" : "刷新所有已保存账号的额度、重置次数和订阅信息";
+        if (refreshingAccounts && button.Content is StackPanel content && content.Children[0] is TextBlock glyph) {
+            var rotation = new RotateTransform();
+            glyph.RenderTransformOrigin = new Point(0.5, 0.5);
+            glyph.RenderTransform = rotation;
+            rotation.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1)) { RepeatBehavior = RepeatBehavior.Forever });
+        }
+        AutomationProperties.SetName(button, "刷新账号信息");
+        AutomationProperties.SetHelpText(button, (string)button.ToolTip);
+        return button;
+    }
     public void Navigate(string destination) { page = destination; target = null; localError = null; Render(preserveScroll: false); }
     private async Task Run(string command, Guid? id = null, bool? value = null, string? language = null,
         Guid? targetAccountID = null)
@@ -228,11 +263,15 @@ public sealed partial class MainWindow : Window
         pendingBackgroundRender = false;
         var previousOffset = preserveScroll ? scrollViewer?.VerticalOffset ?? 0 : 0;
         activeComboBoxes.Clear();
+        accountDetails.Clear();
         searchBox = null;
         var body = new StackPanel();
         if (page == "accounts") {
             var commands = new StackPanel { Orientation = Orientation.Horizontal };
             commands.Children.Add(Button(T("manage"), () => Navigate("manage"), "\uE716"));
+            var refresh = RefreshAccountsButton();
+            refresh.Margin = new Thickness(8, 0, 0, 0);
+            commands.Children.Add(refresh);
             commands.Children.Add(HomeSearchButton());
             commands.Children.Add(CompactViewButton());
             var twoFactor = Button("2FA", OpenTwoFactorWindow);
@@ -252,6 +291,10 @@ public sealed partial class MainWindow : Window
                 settings.Content = indicator;
             }
             commands.Children.Add(settings);
+            foreach (var command in commands.Children.OfType<Button>()) {
+                command.Padding = new Thickness(8, 6, 8, 6);
+                if (command.Margin.Left > 0) command.Margin = new Thickness(6, 0, 0, 0);
+            }
             var heading = Pair(Text(T("accounts"), 20, bold: true), commands);
             heading.Margin = new Thickness(20, 16, 20, 16); body.Children.Add(heading);
             var launch = Button(NetworkProxy.Current.Enabled ? "通过代理启动 Codex" : "启动 Codex",
@@ -275,7 +318,11 @@ public sealed partial class MainWindow : Window
                 : page == "categories" ? O("organization_manage_categories", "标签与分组管理")
                 : T(page switch { "settings" => "settings", "note" => "edit_account_note", _ => "accounts" });
             var heading = Text(title, 20, bold: true); heading.Margin = new Thickness(12, 0, 0, 0); header.Children.Add(heading);
-            body.Children.Add(header);
+            if (page == "manage") {
+                var refresh = RefreshAccountsButton();
+                refresh.Margin = new Thickness(0, 16, 20, 16);
+                body.Children.Add(Pair(header, refresh));
+            } else body.Children.Add(header);
         }
         if (page is "switch" or "remove") Confirmation(body);
         else if (page == "categories") Categories(body);
@@ -301,6 +348,7 @@ public sealed partial class MainWindow : Window
         }
         scrollViewer.ScrollToVerticalOffset(previousOffset);
         renderedAccountSignature = page is "accounts" or "manage" ? AccountVisualSignature() : null;
+        renderedAccountStructure = page is "accounts" or "manage" ? AccountStructureSignature() : null;
     }
 
     private Guid? DraggedAccount(IDataObject data, Guid targetID)
@@ -346,6 +394,56 @@ public sealed partial class MainWindow : Window
         return line;
     }
 
+    private StackPanel BuildAccountDetails(AccountRow row, bool compact, bool manage)
+    {
+        var title = compact ? CompactAccountTitle(row) : row.DisplayTitle;
+        var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var name = Text(title, 14, bold: true);
+        name.ToolTip = compact && !string.IsNullOrWhiteSpace(row.Profile.Note) ? title + "\n备注：" + row.Profile.Note.Trim() : title;
+        UIElement nameLine = compact || row.Profile.LabeledEmail == null ? WithPlanBadge(name, row) : name;
+        if (compact) {
+            details.Children.Add(nameLine);
+            details.Children.Add(CompactUsageLine(row));
+        } else if (manage) {
+            details.Children.Add(nameLine);
+        } else {
+            var staleError = row.UsageStatus == "stale" && !string.IsNullOrEmpty(row.UsageError) ? row.UsageError : null;
+            UIElement headerRight;
+            if (row.Usage != null && !State.Settings.ShowsFiveHourUsage) {
+                var reset = Text(Reset(row.Usage.ResetsAt), 10.5, muted: true);
+                reset.Margin = new Thickness(7, 0, 0, 0);
+                headerRight = reset;
+            } else if (staleError != null) {
+                headerRight = StaleUsageWarning(staleError);
+            } else {
+                headerRight = Text("", 10.5, muted: true);
+            }
+            details.Children.Add(Pair(nameLine, headerRight));
+            if (row.Usage is { } usage) {
+                if (State.Settings.ShowsFiveHourUsage && usage.FiveHourRemainingPercent is { } five && usage.FiveHourResetsAt is { } time)
+                    details.Children.Add(UsageLine(T("five_hour"), five, Reset(time, false)));
+                details.Children.Add(UsageLine(T(State.Settings.ShowsFiveHourUsage ? "weekly" : "usage"), usage.RemainingPercent,
+                    State.Settings.ShowsFiveHourUsage ? Reset(usage.ResetsAt) : null,
+                    staleWarning: !State.Settings.ShowsFiveHourUsage ? staleError : null));
+                details.ToolTip = row.UsageError;
+            } else { var missing = Text(row.UsageStatus == "idle" ? T("usage") + " —" : T("usage_unavailable"), 10.5, muted: true); missing.ToolTip = row.UsageError; details.Children.Add(missing); }
+            UIElement accountInfo = BuildSubscriptionLine(row);
+            if (row.Usage is { } infoUsage) {
+                var resetCredits = Text(T("reset_credits") + ": " + (infoUsage.ResetCreditsRemaining?.ToString(UiCulture) ?? T("unknown")), 10.5, muted: true);
+                resetCredits.Margin = new Thickness(8, 0, 0, 0);
+                accountInfo = Pair(accountInfo, resetCredits);
+            }
+            details.Children.Add(accountInfo);
+        }
+        if (!compact && row.Profile.LabeledEmail is { } email) {
+            var address = Text(email, 11, muted: true);
+            address.ToolTip = email;
+            details.Children.Insert(1, WithPlanBadge(address, row));
+        }
+        if (!compact) CategoryBadges(details, row.Profile);
+        return details;
+    }
+
     private void Accounts(StackPanel body, bool manage)
     {
         if (!manage && !State.ActiveIdentityConfirmed) {
@@ -365,52 +463,10 @@ public sealed partial class MainWindow : Window
             var avatar = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(4), Background = B("Hover"),
                 Child = Text(row.Initials, 11, bold: true) };
             ((TextBlock)avatar.Child).HorizontalAlignment = HorizontalAlignment.Center;
-            var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var active = row.Profile.Id == State.ActiveAccountID;
             var title = compact ? CompactAccountTitle(row) : row.DisplayTitle;
-            var name = Text(title, 14, bold: true);
-            name.ToolTip = compact && !string.IsNullOrWhiteSpace(row.Profile.Note) ? title + "\n备注：" + row.Profile.Note.Trim() : title;
-            UIElement nameLine = compact || row.Profile.LabeledEmail == null ? WithPlanBadge(name, row) : name;
-            if (compact) {
-                details.Children.Add(nameLine);
-                details.Children.Add(CompactUsageLine(row));
-            } else if (manage) {
-                details.Children.Add(nameLine);
-            } else {
-                var staleError = row.UsageStatus == "stale" && !string.IsNullOrEmpty(row.UsageError) ? row.UsageError : null;
-                UIElement headerRight;
-                if (row.Usage != null && !State.Settings.ShowsFiveHourUsage) {
-                    var reset = Text(Reset(row.Usage.ResetsAt), 10.5, muted: true);
-                    reset.Margin = new Thickness(7, 0, 0, 0);
-                    headerRight = reset;
-                } else if (staleError != null) {
-                    headerRight = StaleUsageWarning(staleError);
-                } else {
-                    headerRight = Text("", 10.5, muted: true);
-                }
-                details.Children.Add(Pair(nameLine, headerRight));
-                if (row.Usage is { } usage) {
-                    if (State.Settings.ShowsFiveHourUsage && usage.FiveHourRemainingPercent is { } five && usage.FiveHourResetsAt is { } time)
-                        details.Children.Add(UsageLine(T("five_hour"), five, Reset(time, false)));
-                    details.Children.Add(UsageLine(T(State.Settings.ShowsFiveHourUsage ? "weekly" : "usage"), usage.RemainingPercent,
-                        State.Settings.ShowsFiveHourUsage ? Reset(usage.ResetsAt) : null,
-                        staleWarning: !State.Settings.ShowsFiveHourUsage ? staleError : null));
-                    details.ToolTip = row.UsageError;
-                } else { var missing = Text(row.UsageStatus == "idle" ? T("usage") + " —" : T("usage_unavailable"), 10.5, muted: true); missing.ToolTip = row.UsageError; details.Children.Add(missing); }
-                UIElement accountInfo = BuildSubscriptionLine(row);
-                if (row.Usage is { } infoUsage) {
-                    var resetCredits = Text(T("reset_credits") + ": " + (infoUsage.ResetCreditsRemaining?.ToString(UiCulture) ?? T("unknown")), 10.5, muted: true);
-                    resetCredits.Margin = new Thickness(8, 0, 0, 0);
-                    accountInfo = Pair(accountInfo, resetCredits);
-                }
-                details.Children.Add(accountInfo);
-            }
-            if (!compact && row.Profile.LabeledEmail is { } email) {
-                var address = Text(email, 11, muted: true);
-                address.ToolTip = email;
-                details.Children.Insert(1, WithPlanBadge(address, row));
-            }
-            if (!compact) CategoryBadges(details, row.Profile);
+            var details = BuildAccountDetails(row, compact, manage);
+            accountDetails[row.Profile.Id] = details;
             var grid = new Grid { MinHeight = compact ? 0 : manage ? 32 : 50 };
             if (!compact) {
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
@@ -590,7 +646,9 @@ public sealed partial class MainWindow : Window
         var track = new Grid { Height = 4, Margin = new Thickness(7, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
         track.Children.Add(new Border { Background = B("Line"), CornerRadius = new CornerRadius(1) });
         var fill = new Border { Background = B("Accent"), CornerRadius = new CornerRadius(1), HorizontalAlignment = HorizontalAlignment.Left };
-        track.SizeChanged += (_, _) => fill.Width = track.ActualWidth * percent / 100.0; track.Children.Add(fill);
+        track.Tag = percent;
+        track.SizeChanged += (_, _) => fill.Width = track.ActualWidth * (int)track.Tag / 100.0;
+        track.Children.Add(fill);
         AutomationProperties.SetName(track, title + " " + percent + "%"); Grid.SetColumn(track, 1); grid.Children.Add(track);
         var remaining = Text(reset == null ? percent + T("left") : percent + "%  " + reset, reset == null ? 10.5 : 9.5, muted: true);
         Grid.SetColumn(remaining, 2); grid.Children.Add(remaining); return grid;

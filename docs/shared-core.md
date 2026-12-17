@@ -17,6 +17,8 @@
 
 `statusBarUsageWindow` 命令仍使用请求中的 `language` 字段传递 `fiveHour` 或 `weekly`，此字段用于用量周期，不代表界面语言。
 
+`refresh` 命令刷新所有已保存账号的额度与订阅；已有额度刷新任务时复用该任务，等待额度、订阅及相关清理完成后回复 `completed`，供界面保持「刷新中…」状态。单个账号查询失败通过快照中的额度或订阅错误返回，并保留已有缓存。
+
 ## 自动切换协议
 
 `autoSwitch` 命令通过同名对象一次提交 `enabled`、`window`（`fiveHour` / `weekly`）、`threshold`（0～99）和 `strategy`（`quotaPriority` / `resetPriority` / `sequential`）。后台验证后原子保存；快照的 `settings.autoSwitch` 返回有效配置，`automaticSwitchStatus` 返回主页状态。缺少新字段的旧设置采用默认关闭、5 小时、5%、额度优先。
