@@ -1278,29 +1278,47 @@ public struct CodexClient: AccountClient {
     }
 
     public func login(profileHome: URL) async throws -> AccountIdentity {
-        try await withSession(profileHome: profileHome) { session in
-            let start = try await session.request(
-                .login, id: 1,
-                timeout: requestTimeout
-            )
-            guard let authURLString = start["authUrl"]?.stringValue,
-                  let authURL = URL(string: authURLString)
-            else {
-                throw CodexClientError.malformedResponse
-            }
-            try await openBrowser(authURL)
-
-            let completion = try await session.notification(
-                method: "account/login/completed",
-                timeout: .seconds(600)
-            )
-            guard completion["success"]?.boolValue == true else {
-                throw CodexClientError.loginFailed(
-                    completion["error"]?.stringValue ?? "登录未完成。"
+        // Only credentials created by this attempt may recover a failed completion notification.
+        let hadCredential = FileManager.default.fileExists(atPath: profileHome.appending(path: "auth.json").path)
+        do {
+            return try await withSession(profileHome: profileHome) { session in
+                let start = try await session.request(
+                    .login, id: 1,
+                    timeout: requestTimeout
                 )
+                guard let authURLString = start["authUrl"]?.stringValue,
+                      let authURL = URL(string: authURLString)
+                else {
+                    throw CodexClientError.malformedResponse
+                }
+                try await openBrowser(authURL)
+
+                let completion = try await session.notification(
+                    method: "account/login/completed",
+                    timeout: .seconds(600)
+                )
+                guard completion["success"]?.boolValue == true else {
+                    throw CodexClientError.loginFailed(
+                        completion["error"]?.stringValue ?? "登录未完成。"
+                    )
+                }
+                let identityValue = try await session.request(.account(refreshToken: false), id: 2, timeout: requestTimeout)
+                return try parseIdentity(identityValue, profileHome: profileHome)
             }
-            let identityValue = try await session.request(.account(refreshToken: false), id: 2, timeout: requestTimeout)
-            return try parseIdentity(identityValue, profileHome: profileHome)
+        } catch let error as CodexClientError {
+            guard case .loginFailed = error, !hadCredential,
+                  let saved = try CredentialIdentity.read(from: profileHome),
+                  saved.accountID != nil, saved.email != nil else { throw error }
+            // Codex can save the OAuth tokens and show success, then report failure while
+            // reloading account/workspace state. Reopen with only this profile's auth and
+            // require an independent account/read to agree with the newly saved identity.
+            try Task.checkCancellation()
+            let verified = try await readIdentity(profileHome: profileHome)
+            guard verified.accountID == saved.accountID,
+                  verified.email?.lowercased() == saved.email?.lowercased() else {
+                throw CodexClientError.identityUnavailable
+            }
+            return verified
         }
     }
 

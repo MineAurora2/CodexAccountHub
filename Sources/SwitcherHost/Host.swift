@@ -128,10 +128,21 @@ final class Host {
                         else if let loginError = error as? AutomatedLoginError {
                             switch loginError {
                             case .identityMismatch: code = "identityMismatch"
-                            case .invalidCredential: code = "oauthFailed"
+                            case .invalidCredential: code = "invalidCredential"
                             }
                         }
                         else if let storeError = error as? AccountStoreError, case .duplicateAccount = storeError { code = "duplicate" }
+                        else if let clientError = error as? CodexClientError {
+                            switch clientError {
+                            case .identityUnavailable: code = "identityUnavailable"
+                            case .malformedResponse: code = "invalidResponse"
+                            case .timeout: code = "timeout"
+                            case .connectionClosed, .connectionClosedWithDetails: code = "backendClosed"
+                            case .remoteError: code = "backendRejected"
+                            case .loginFailed: code = "loginRejected"
+                            default: code = "oauthFailed"
+                            }
+                        }
                         else { code = "oauthFailed" }
                         send(CompletedEnvelope(id: request.id, error: "自动登录未完成。", errorCode: code))
                     } else {

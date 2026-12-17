@@ -3,14 +3,85 @@ import Testing
 @testable import SwitcherCore
 
 struct OrganizationTests {
-    @Test func legacyRegistryDecodesWithTenStableBuiltIns() throws {
+    @Test func legacyRegistryDecodesWithFourStableBuiltIns() throws {
         let data = Data(#"{"accounts":[]}"#.utf8)
         let registry = try JSONDecoder().decode(AccountRegistry.self, from: data)
-        #expect(registry.tags.count == 10)
-        #expect(Set(registry.tags.map(\.id)).count == 10)
+        #expect(registry.tags.map(\.name) == ["降智", "满血", "日抛", "试用"])
+        #expect(registry.tags.map(\.id.uuidString) == [
+            "00000000-0000-4000-8000-000000000001",
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000007",
+            "00000000-0000-4000-8000-000000000008"
+        ])
+        #expect(Set(registry.tags.map(\.id)).count == 4)
+        #expect(registry.tags.allSatisfy { $0.builtIn })
         #expect(registry.groups.isEmpty)
         let again = try JSONDecoder().decode(AccountRegistry.self, from: JSONEncoder().encode(registry))
         #expect(again == registry)
+    }
+
+    @Test(arguments: [false, true])
+    func retiredBuiltInsAndAccountLinksAreRemovedPersistently(missingTagRecords: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let legacyNames = ["降智", "满血", "plus", "pro-10x", "pro-20x", "pro-50x", "日抛", "试用", "Business-标准", "Business-高阶"]
+        let legacyTags = legacyNames.enumerated().map { index, name in
+            AccountCategory(id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", index + 1))!, name: name, builtIn: true)
+        }
+        let retiredTags = [2, 3, 4, 5, 8, 9].map { legacyTags[$0] }
+        let customTags = retiredTags.map { AccountCategory(name: $0.name) }
+        let retainedIDs = [0, 1, 6, 7].map { legacyTags[$0].id }
+        let group = AccountCategory(name: "工作组")
+        var mixed = AccountProfile(id: UUID(), displayName: "Mixed", email: "mixed@example.test", accountID: "mixed",
+                                   createdAt: Date(timeIntervalSince1970: 1_700_000_000), note: "保留备注")
+        mixed.tagIDs = legacyTags.map(\.id) + customTags.map(\.id)
+        mixed.groupID = group.id
+        mixed.lastUsedAt = Date(timeIntervalSince1970: 1_700_000_100)
+        var retiredOnly = AccountProfile(id: UUID(), displayName: "Retired", email: nil, accountID: "retired", createdAt: mixed.createdAt)
+        retiredOnly.tagIDs = retiredTags.map(\.id)
+        let untagged = AccountProfile(id: UUID(), displayName: "Untagged", email: nil, accountID: "untagged", createdAt: mixed.createdAt)
+        let legacy = AccountRegistry(activeAccountID: mixed.id, accounts: [mixed, retiredOnly, untagged],
+                                     tags: (missingTagRecords ? AccountCategory.builtInTags : legacyTags) + customTags, groups: [group])
+        let accountsURL = root.appendingPathComponent("accounts.json")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = ISO8601Timestamp.encodeDateStrategy
+        try encoder.encode(legacy).write(to: accountsURL)
+
+        let store = AccountStore(baseURL: root, activeHomeURL: root.appendingPathComponent("active"))
+        let migrated = try await store.loadRegistry()
+        var expectedMixed = mixed
+        expectedMixed.tagIDs = retainedIDs + customTags.map(\.id)
+        var expectedRetiredOnly = retiredOnly
+        expectedRetiredOnly.tagIDs = []
+        let expected = AccountRegistry(activeAccountID: mixed.id, accounts: [expectedMixed, expectedRetiredOnly, untagged],
+                                       tags: AccountCategory.builtInTags + customTags, groups: [group])
+        #expect(migrated == expected)
+        #expect(try await store.loadRegistry() == expected)
+        let savedBytes = try Data(contentsOf: accountsURL)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = ISO8601Timestamp.decodeDateStrategy
+        #expect(try decoder.decode(AccountRegistry.self, from: savedBytes) == expected)
+
+        let timestamp = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.modificationDate: timestamp], ofItemAtPath: accountsURL.path)
+        let reopened = AccountStore(baseURL: root, activeHomeURL: root.appendingPathComponent("active"))
+        #expect(try await reopened.loadRegistry() == expected)
+        #expect(try Data(contentsOf: accountsURL) == savedBytes)
+        #expect(try FileManager.default.attributesOfItem(atPath: accountsURL.path)[.modificationDate] as? Date == timestamp)
+    }
+
+    @Test func retiredNamesCanBeCreatedAsCustomTags() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AccountStore(baseURL: root, activeHomeURL: root.appendingPathComponent("active"))
+        for name in ["plus", "pro-10x", "pro-20x", "pro-50x", "Business-标准", "Business-高阶"] {
+            let registry = try await store.organize(OrganizationChange(action: "create", kind: "tag", name: name))
+            let tag = try #require(registry.tags.last)
+            #expect(tag.name == name && !tag.builtIn)
+        }
+        let reopened = AccountStore(baseURL: root, activeHomeURL: root.appendingPathComponent("active"))
+        #expect(try await reopened.loadRegistry().tags.count == 10)
     }
     @Test func categoryAndBatchChangesArePersistentAndAtomic() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -41,7 +112,7 @@ struct OrganizationTests {
             Issue.record("Built-in tag must be protected")
         } catch {}
         do {
-            _ = try await store.organize(OrganizationChange(action: "create", kind: "tag", name: " PLUS "))
+            _ = try await store.organize(OrganizationChange(action: "create", kind: "tag", name: " 满血 "))
             Issue.record("Duplicate name must fail")
         } catch {}
         registry = try await store.organize(OrganizationChange(action: "rename", kind: "group", categoryID: group.id, name: "Renamed"))

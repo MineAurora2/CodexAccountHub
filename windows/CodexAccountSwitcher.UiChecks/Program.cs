@@ -535,7 +535,7 @@ internal static class Program
     {
         var client = new FixtureClient();
         var tag = Guid.NewGuid(); var group = Guid.NewGuid();
-        client.State = client.State with { Tags = new[] { new AccountCategory(tag, "满血", true) }.Concat(new[] { "降智", "plus", "pro-10x", "pro-20x", "pro-50x", "日抛", "试用", "Business-标准", "Business-高阶" }.Select(name => new AccountCategory(Guid.NewGuid(), name, true))).ToArray(), Groups = [new(group, "工作组")],
+        client.State = client.State with { Tags = new[] { new AccountCategory(tag, "满血", true) }.Concat(new[] { "降智", "日抛", "试用" }.Select(name => new AccountCategory(Guid.NewGuid(), name, true))).ToArray(), Groups = [new(group, "工作组")],
             Accounts = client.State.Accounts.Select((r, i) => i == 0 ? r with { Profile = r.Profile with { TagIDs = [tag], GroupID = group } } : r).ToArray() };
         var window = new MainWindow(client);
         void Click(string name) {
@@ -575,7 +575,9 @@ internal static class Program
             Click("保存资料"); window.UpdateLayout();
             Assert(client.State.Accounts[0].Profile.TagIDs?.Contains(tag) == true && client.State.Accounts[0].Profile.GroupID == group, "Saving details must retain tag/group IDs.");
             Click("标签与分组管理"); Render(window, Path.Combine(output, "account-categories-zh.png"));
-            Assert(All<Button>(window).Count(b => System.Windows.Automation.AutomationProperties.GetName(b) == "删除") == 1, "Only the custom group exposes delete; ten built-in tags expose none.");
+            Assert(All<TextBlock>(window).Count(t => new[] { "降智", "满血", "日抛", "试用" }.Contains(t.Text)) == 4,
+                "Category management must show all four retained built-in tags.");
+            Assert(All<Button>(window).Count(b => System.Windows.Automation.AutomationProperties.GetName(b) == "删除") == 1, "Only the custom group exposes delete; four built-in tags expose none.");
             Click("返回");
             Assert(window.CurrentPage == "manage", "Category management must return to the management page.");
         } finally { window.CloseForExit(); }

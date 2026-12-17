@@ -197,8 +197,12 @@ internal static class RpcFixture
                 await Console.Out.FlushAsync();
                 return 0;
             }
-            if (method == "account/login/start" && scenario == "login") {
-                await Console.Out.WriteLineAsync(JsonSerializer.Serialize(new { method = "account/login/completed", @params = new { success = true } }));
+            if (method == "account/login/start" && (scenario == "login" || scenario.StartsWith("login-failed", StringComparison.Ordinal))) {
+                if (scenario is "login-failed-saved" or "login-failed-mismatch") {
+                    var claims = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new { email = "fixture@example.test" })).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                    await File.WriteAllTextAsync(Path.Combine(home, "auth.json"), JsonSerializer.Serialize(new { tokens = new { account_id = scenario == "login-failed-mismatch" ? "different" : "fixture", id_token = "e30." + claims + ".signature", access_token = "fixture-only" } }));
+                }
+                await Console.Out.WriteLineAsync(JsonSerializer.Serialize(new { method = "account/login/completed", @params = new { success = scenario == "login", error = scenario == "login" ? null : "account reload failed" } }));
             }
             await Console.Out.WriteLineAsync(JsonSerializer.Serialize(new { id = id.GetInt32(), result }));
             await Console.Out.FlushAsync();

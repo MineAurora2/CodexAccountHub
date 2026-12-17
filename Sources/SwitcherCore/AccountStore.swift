@@ -134,7 +134,15 @@ public actor AccountStore: AccountStoring {
                 DecodingError.Context(codingPath: [], debugDescription: "账号资料标识重复。")
             )
         }
-        var changed = false
+        let retiredTagIDs = AccountCategory.retiredBuiltInTagIDs
+        let previousTagCount = loaded.tags.count
+        loaded.tags.removeAll { retiredTagIDs.contains($0.id) }
+        var changed = loaded.tags.count != previousTagCount
+        for index in loaded.accounts.indices {
+            let previousTagIDs = loaded.accounts[index].tagIDs
+            loaded.accounts[index].tagIDs?.removeAll { retiredTagIDs.contains($0) }
+            if loaded.accounts[index].tagIDs != previousTagIDs { changed = true }
+        }
         for index in loaded.accounts.indices where loaded.accounts[index].accountID == nil {
             let profile = loaded.accounts[index]
             if let identity = try CredentialIdentity.read(from: profileHome(id: profile.id)) {

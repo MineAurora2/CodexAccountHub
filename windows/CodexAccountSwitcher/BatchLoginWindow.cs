@@ -24,6 +24,7 @@ internal sealed class BatchLoginWindow : Window
     private readonly Button resume = new() { Content = "继续检查", IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };
     private readonly Button skip = new() { Content = "跳过当前账号", IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };
     private readonly Button cancel = new() { Content = "取消全部", IsEnabled = false };
+    private readonly ComboBox retries = new() { Name = "BatchLoginRetries", Width = 70, ItemsSource = Enumerable.Range(0, 11), SelectedItem = 3 };
     private IReadOnlyList<LoginImportRow> rows = [];
     private CancellationTokenSource? batch;
     private CancellationTokenSource? current;
@@ -34,7 +35,7 @@ internal sealed class BatchLoginWindow : Window
     internal BatchLoginWindow(IAccountClient accounts, IAutomatedAccountClient automation, Action<bool> busyChanged)
     {
         this.accounts = accounts; this.automation = automation; this.busyChanged = busyChanged;
-        Title = "批量自动登录"; Width = 720; Height = 540; MinWidth = 620; MinHeight = 400;
+        Title = "批量自动登录"; Width = 720; Height = 590; MinWidth = 620; MinHeight = 470;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(BackgroundProperty, "Surface");
         var body = new DockPanel { Margin = new Thickness(20) };
@@ -42,10 +43,16 @@ internal sealed class BatchLoginWindow : Window
         top.Children.Add(new TextBlock { Text = "粘贴账号列表（解析后清空输入，预览隐藏密码和密钥）", Margin = new Thickness(0, 0, 0, 8) });
         AutomationProperties.SetName(input, "批量登录账号列表");
         top.Children.Add(input); top.Children.Add(status);
+        var retrySettings = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+        retrySettings.Children.Add(new TextBlock { Text = "自动重试次数", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        AutomationProperties.SetName(retries, "自动重试次数");
+        retrySettings.Children.Add(retries);
+        retrySettings.Children.Add(new TextBlock { Text = "首次失败后额外重试，0 为不重试", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
+        top.Children.Add(retrySettings);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
         foreach (var button in new[] { parse, start, resume, skip, cancel }) { button.Padding = new Thickness(8, 6, 8, 6); buttons.Children.Add(button); }
         top.Children.Add(buttons); DockPanel.SetDock(top, Dock.Top); body.Children.Add(top);
-        var hint = new TextBlock { Text = "成功后明文保存密码及 2FA 密钥到本机账号目录。遇到人工验证时请操作登录浏览器；总时限为每账号 10 分钟。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
+        var hint = new TextBlock { Text = "成功后明文保存密码及 2FA 密钥到本机账号目录。每次登录限时 10 分钟，重试间隔 2 秒；密码、2FA 或身份错误不重试。人工验证请操作浏览器，限流或网络故障会暂停队列。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
         DockPanel.SetDock(hint, Dock.Bottom); body.Children.Add(hint);
         var list = new ListBox { ItemsSource = results };
         AutomationProperties.SetName(list, "批量登录结果"); body.Children.Add(list); Content = body;
@@ -77,8 +84,9 @@ internal sealed class BatchLoginWindow : Window
         var ct = batch.Token;
         var acquired = false;
         var stopped = false;
+        var maxRetries = (int)retries.SelectedItem;
         busyChanged(true);
-        input.IsEnabled = parse.IsEnabled = start.IsEnabled = false;
+        input.IsEnabled = parse.IsEnabled = start.IsEnabled = retries.IsEnabled = false;
         cancel.IsEnabled = resume.IsEnabled = true;
         try {
             await automation.BeginBatchAsync(); acquired = true;
@@ -94,9 +102,21 @@ internal sealed class BatchLoginWindow : Window
                 }
                 using var accountCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 current = accountCancellation; skipped = false; skip.IsEnabled = true;
+                var attempts = 0;
                 try {
-                    Update("正在启动登录");
-                    var result = await automation.AddAutomatedAsync(credential, Update, accountCancellation.Token);
+                    AutomatedAccountResult result;
+                    while (true) {
+                        accountCancellation.Token.ThrowIfCancellationRequested();
+                        attempts++;
+                        Update($"正在启动登录（第 {attempts}/{maxRetries + 1} 次尝试）");
+                        try {
+                            result = await automation.AddAutomatedAsync(credential, Update, accountCancellation.Token);
+                            break;
+                        } catch (LoginFailure ex) when (IsRetryable(ex.Code) && attempts <= maxRetries) {
+                            Update($"{ex.Message}；2 秒后自动重试（第 {attempts}/{maxRetries} 次重试）");
+                            await Task.Delay(TimeSpan.FromSeconds(2), accountCancellation.Token);
+                        }
+                    }
                     Update(result.LoginSaved ? "登录成功，登录资料已保存" : "账号已添加，登录资料保存失败");
                     if (result.CleanupFailed) {
                         skip.IsEnabled = false;
@@ -107,7 +127,7 @@ internal sealed class BatchLoginWindow : Window
                     }
                 } catch (OperationCanceledException) { Update(skipped && !ct.IsCancellationRequested ? "已跳过" : "已取消"); }
                 catch (LoginFailure ex) {
-                    Update(ex.Message);
+                    Update(ex.Message + (attempts > 1 ? $"（已自动重试 {attempts - 1} 次）" : ""));
                     if (ex.Code == "cleanup") { stopped = true; break; }
                     if (ex.Code is "network" or "rateLimited" or "browserMissing" or "browserStart") {
                         skip.IsEnabled = false;
@@ -135,9 +155,13 @@ internal sealed class BatchLoginWindow : Window
             }
             batch.Dispose(); batch = null; current = null; paused = null; rows = [];
             cancel.IsEnabled = resume.IsEnabled = skip.IsEnabled = false;
-            input.IsEnabled = parse.IsEnabled = true;
+            input.IsEnabled = parse.IsEnabled = retries.IsEnabled = true;
             busyChanged(false);
             if (closeRequested) Close();
         }
     }
+
+    private static bool IsRetryable(string code) => code is "oauthFailed" or "timeout" or "automation"
+        or "browserClosed" or "backendClosed" or "backendRejected" or "loginRejected"
+        or "identityUnavailable" or "invalidResponse" or "invalidCredential";
 }

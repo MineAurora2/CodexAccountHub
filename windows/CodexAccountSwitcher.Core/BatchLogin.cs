@@ -57,6 +57,12 @@ public sealed class LoginFailure(string code) : Exception(MessageFor(code))
         "browserClosed" => "登录浏览器已关闭", "cleanup" => "浏览器资料清理失败，请关闭浏览器后重试",
         "browserStart" => "自动登录浏览器启动失败，请检查浏览器及运行时后重试",
         "automation" => "浏览器自动化中断，未能确认登录结果",
+        "invalidCredential" => "登录凭据缺失、无效或与返回身份不一致",
+        "identityUnavailable" => "登录后未能核验账号身份",
+        "invalidResponse" => "Codex 后台返回了无效的登录数据",
+        "backendClosed" => "Codex 登录后台连接中断",
+        "backendRejected" => "Codex 后台拒绝了登录请求",
+        "loginRejected" => "Codex 后台报告登录未成功",
         _ => "OAuth 登录未完成"
     };
 }

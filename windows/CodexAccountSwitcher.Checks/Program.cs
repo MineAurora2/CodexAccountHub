@@ -117,14 +117,16 @@ try {
             } catch (OperationCanceledException) { }
         } finally { await client.EndBatchAsync(); }
         await CheckSupport.UntilAsync(() => client.State.Strings?.ContainsKey("manage") == true, timeoutSeconds: 5);
-        CheckSupport.Require(client.State.Tags?.Length == 10, "Host must provide ten built-in tags.");
+        CheckSupport.Require(client.State.Tags?.Length == 4, "Host must provide four built-in tags.");
+        CheckSupport.Require(client.State.Tags!.Select(tag => tag.Name).SequenceEqual(new[] { "降智", "满血", "日抛", "试用" }),
+            "Host must provide only the retained built-in tags.");
         await client.OrganizeAsync(new("create", "group", Name: " Work "));
         await CheckSupport.UntilAsync(() => client.State.Groups?.Length == 1, timeoutSeconds: 5);
         var group = client.State.Groups![0];
         CheckSupport.Require(group.Name == "Work", "Category names must be trimmed.");
         await client.OrganizeAsync(new("rename", "group", group.Id, "Studio"));
         await client.OrganizeAsync(new("create", "tag", Name: "Custom"));
-        await CheckSupport.UntilAsync(() => client.State.Tags?.Length == 11 && client.State.Groups?[0].Name == "Studio", timeoutSeconds: 5);
+        await CheckSupport.UntilAsync(() => client.State.Tags?.Length == 5 && client.State.Groups?[0].Name == "Studio", timeoutSeconds: 5);
         try { await client.OrganizeAsync(new("delete", "tag", client.State.Tags![0].Id)); throw new InvalidOperationException("Built-in deletion must fail."); }
         catch (IOException) { }
         CheckSupport.Require(client.State.Accounts.Length == 0, "Isolated startup should have no accounts.");
@@ -150,7 +152,7 @@ try {
         await second.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(30));
         CheckSupport.Require(second.State.Text("manage") == "管理账号", "Restart must keep Chinese copy.");
         await CheckSupport.UntilAsync(() => second.State.Groups?.FirstOrDefault()?.Name == "Studio", timeoutSeconds: 5);
-        CheckSupport.Require(second.State.Tags?.Length == 11, "Categories must survive a host restart.");
+        CheckSupport.Require(second.State.Tags?.Length == 5, "Categories must survive a host restart.");
         CheckSupport.Require(second.State.Settings.ShowsFiveHourUsage, "Settings must survive a host restart.");
         CheckSupport.Require(second.State.Settings.StatusBarUsageWindow == "weekly", "Tray usage selection must survive a host restart.");
     }

@@ -101,6 +101,30 @@ struct CodexClientTransportTests {
         #expect(identity.email == "fixture@example.test")
     }
 
+    @Test func failedCompletionRecoversOnlyNewIndependentlyVerifiedCredential() async throws {
+        let home = try fixtureHome("login-failed-saved")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let identity = try await makeClient().login(profileHome: home)
+        #expect(identity.accountID == "fixture")
+        #expect(identity.email == "fixture@example.test")
+        #expect(try launchCount(home) == 2)
+    }
+
+    @Test(arguments: ["login-failed-empty", "login-failed-mismatch", "login-failed-existing"])
+    func failedCompletionNeverAcceptsMissingMismatchedOrExistingCredential(_ mode: String) async throws {
+        let home = try fixtureHome(mode)
+        defer { try? FileManager.default.removeItem(at: home) }
+        if mode == "login-failed-existing" {
+            try TestAuthFixture.authJSON(accountID: "fixture", email: "fixture@example.test", accessToken: "fixture-only")
+                .write(to: home.appending(path: "auth.json"))
+        }
+        do { _ = try await makeClient().login(profileHome: home); Issue.record("Unverified login must fail") }
+        catch let error as CodexClientError {
+            if mode == "login-failed-mismatch" { #expect(error == .identityUnavailable) }
+            else { #expect(error == .loginFailed("account reload failed")) }
+        }
+    }
+
     @Test func aSilentServerTimesOut() async throws {
         let home = try fixtureHome("timeout")
         defer { try? FileManager.default.removeItem(at: home) }

@@ -22,13 +22,15 @@ internal static class BatchLoginUiChecks
         window.Show(); window.UpdateLayout();
         try {
             var input = Find<TextBox>(window).Single();
+            var retries = Find<ComboBox>(window).Single();
+            Require((int)retries.SelectedItem == 3, "Batch login must default to three extra retries.");
             input.Text = string.Join("\r\n", Enumerable.Range(1, 3).Select(i => $"batch{i}@example.test----fixture-password----GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"));
             Click(window, "解析预览");
             var list = Find<ListBox>(window).Single();
             Require(input.Text.Length == 0 && list.Items.Count == 3 && list.Items.Cast<string>().All(row => !row.Contains("fixture-password") && !row.Contains("GEZDG")), "Parsed UI must clear raw input and hide passwords and secrets.");
             Click(window, "开始登录");
             Wait(() => automation.Calls == 2);
-            Require(busy && !input.IsEnabled && !Button(window, "解析预览").IsEnabled, "Running batch must lock input and account actions.");
+            Require(busy && !input.IsEnabled && !retries.IsEnabled && !Button(window, "解析预览").IsEnabled, "Running batch must lock input, retry settings and account actions.");
             Require(list.Items.Cast<string>().First().Contains("账号已添加，登录资料保存失败"), "A secret-write failure must remain distinct from a failed login.");
             Click(window, "跳过当前账号");
             Wait(() => automation.Calls == 3);
@@ -36,8 +38,47 @@ internal static class BatchLoginUiChecks
             Click(window, "取消全部");
             Wait(() => !busy);
             Require(automation.Ends == 1 && list.Items.Cast<string>().Last().Contains("已取消"), "Cancel must release the batch lock and retain previous results.");
+            RetryChecks(accounts);
         } finally { window.Close(); SynchronizationContext.SetSynchronizationContext(previousContext); }
         Console.WriteLine("PASS: batch UI masks credentials, preserves save failures, locks actions, skips serially and drains cancellation.");
+    }
+
+    private static void RetryChecks(IAccountClient accounts)
+    {
+        foreach (var (retries, failures, code, expectedCalls) in new[] {
+            (3, 3, "oauthFailed", 4), (1, 9, "timeout", 2), (0, 9, "oauthFailed", 1),
+            (3, 9, "invalidCredentials", 1), (3, 9, "identityMismatch", 1), (3, 9, "invalidTotp", 1)
+        }) {
+            var fixture = new RetryFixture(failures, code);
+            var window = new BatchLoginWindow(accounts, fixture, _ => { });
+            window.Show(); window.UpdateLayout();
+            try {
+                Find<ComboBox>(window).Single().SelectedItem = retries;
+                Find<TextBox>(window).Single().Text = "retry@example.test----fixture-only----GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+                Click(window, "解析预览"); Click(window, "开始登录");
+                Wait(() => fixture.Ends == 1);
+                Require(fixture.Calls == expectedCalls, "Configured retries must bound attempts; permanent failures must not retry.");
+                var result = Find<ListBox>(window).Single().Items.Cast<string>().Single();
+                Require(result.Contains(failures < expectedCalls ? "登录成功" : LoginFailure.MessageFor(code)), "Final row must reflect success or the last failure.");
+                Require(Find<ComboBox>(window).Single().IsEnabled, "Retry settings must unlock after completion.");
+            } finally { window.Close(); }
+        }
+        foreach (var skip in new[] { false, true }) {
+            var fixture = new RetryFixture(9, "oauthFailed");
+            var busy = false;
+            var window = new BatchLoginWindow(accounts, fixture, value => busy = value);
+            window.Show(); window.UpdateLayout();
+            try {
+                Find<TextBox>(window).Single().Text = "retry@example.test----fixture-only----GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+                Click(window, "解析预览"); Click(window, "开始登录");
+                Wait(() => Find<ListBox>(window).Single().Items.Cast<string>().Single().Contains("2 秒后自动重试"));
+                Click(window, skip ? "跳过当前账号" : "取消全部");
+                Wait(() => !busy);
+                Require(fixture.Calls == 1 && fixture.Ends == 1, "Skip/cancel during retry delay must prevent another login and release the batch lock.");
+                Require(Find<ListBox>(window).Single().Items.Cast<string>().Single().Contains(skip ? "已跳过" : "已取消"), "Retry cancellation must retain the user's requested outcome.");
+            } finally { window.Close(); }
+        }
+        Console.WriteLine("PASS: default/configured/disabled retries, recovery, exhaustion, permanent errors and skip/cancel during retry delay.");
     }
 
     private static Button Button(Window window, string text) => Find<Button>(window).Single(button => button.Content as string == text);
@@ -52,13 +93,28 @@ internal static class BatchLoginUiChecks
     {
         var timer = Stopwatch.StartNew();
         while (!condition()) {
-            if (timer.Elapsed > TimeSpan.FromSeconds(5)) throw new Exception("Batch UI wait timed out.");
+            if (timer.Elapsed > TimeSpan.FromSeconds(15)) throw new Exception("Batch UI wait timed out.");
             var frame = new DispatcherFrame();
             Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
             Dispatcher.PushFrame(frame); Thread.Sleep(5);
         }
     }
     private static void Require(bool value, string message) { if (!value) throw new Exception(message); }
+
+    private sealed class RetryFixture(int failures, string code) : IAutomatedAccountClient
+    {
+        internal int Calls;
+        internal int Ends;
+        public Task BeginBatchAsync() => Task.CompletedTask;
+        public Task EndBatchAsync() { Ends++; return Task.CompletedTask; }
+        public void ContinueAutomated() { }
+        public Task<AutomatedAccountResult> AddAutomatedAsync(LoginCredential credential, Action<string> progress, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return ++Calls <= failures ? Task.FromException<AutomatedAccountResult>(new LoginFailure(code))
+                : Task.FromResult(new AutomatedAccountResult(Guid.NewGuid(), true, false));
+        }
+    }
 
     private sealed class AutomationFixture : IAutomatedAccountClient
     {

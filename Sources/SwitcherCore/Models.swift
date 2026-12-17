@@ -37,7 +37,7 @@ extension String {
 }
 
 public enum SwitcherVersion {
-    public static let current = "0.2.9"
+    public static let current = "0.2.10"
 }
 
 public struct AccountProfile: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -121,10 +121,23 @@ public struct AccountCategory: Codable, Equatable, Hashable, Sendable {
         self.id = id; self.name = name; self.builtIn = builtIn
     }
     public static let builtInTags: [AccountCategory] = [
-        "降智", "满血", "plus", "pro-10x", "pro-20x", "pro-50x", "日抛", "试用", "Business-标准", "Business-高阶"
-    ].enumerated().map { index, name in
-        AccountCategory(id: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", index + 1))!, name: name, builtIn: true)
+        ("00000000-0000-4000-8000-000000000001", "降智"),
+        ("00000000-0000-4000-8000-000000000002", "满血"),
+        ("00000000-0000-4000-8000-000000000007", "日抛"),
+        ("00000000-0000-4000-8000-000000000008", "试用")
+    ].map { id, name in
+        AccountCategory(id: UUID(uuidString: id)!, name: name, builtIn: true)
     }
+
+    // Retired built-ins are identified by their original IDs, not their names.
+    static let retiredBuiltInTagIDs: Set<UUID> = [
+        "00000000-0000-4000-8000-000000000003",
+        "00000000-0000-4000-8000-000000000004",
+        "00000000-0000-4000-8000-000000000005",
+        "00000000-0000-4000-8000-000000000006",
+        "00000000-0000-4000-8000-000000000009",
+        "00000000-0000-4000-8000-000000000010"
+    ].reduce(into: Set<UUID>()) { $0.insert(UUID(uuidString: $1)!) }
 }
 
 public struct AccountRegistry: Codable, Equatable, Sendable {
