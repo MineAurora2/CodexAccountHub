@@ -672,7 +672,7 @@ public sealed partial class MainWindow : Window
         }
         var copy = T(page == "switch" ? "switch_body_windows" : "remove_body_windows");
         if (page == "switch" && native.AutoContinueDesktopSessions)
-            copy += "\n\n切换前将记录正在运行的客户端会话，切换成功并启动客户端后自动继续。已终止的命令会由会话检查进度后重新处理。";
+            copy += "\n\n切换前将记录正在运行或已因额度耗尽暂停的客户端会话，切换成功并启动客户端后自动继续原任务。已终止的命令会由会话检查进度后重新处理。";
         var text = Text(copy, 13, muted: true); text.TextWrapping = TextWrapping.Wrap; text.Margin = new Thickness(0, 0, 0, 14); content.Children.Add(text);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(Button(T("cancel"), () => Navigate(page == "remove" ? "manage" : "accounts")));

@@ -153,7 +153,7 @@ public sealed partial class MainWindow
         AutoSwitchControls(settings);
         SettingsToggle(settings, "切换账号后自动继续客户端会话", native.AutoContinueDesktopSessions,
             value => native.AutoContinueDesktopSessions = value);
-        var resumeHint = Text("默认关闭。切换前记录正在运行的客户端会话，切换成功并启动客户端后在原会话中继续。已完成、手动停止和历史会话会跳过，恢复结果记录在日志页。", 10.5, muted: true);
+        var resumeHint = Text("默认关闭。切换前记录正在运行或已因额度耗尽暂停的客户端会话，切换成功并启动客户端后在原会话中继续。正常完成、手动停止和未加载的历史会话会跳过，恢复结果记录在日志页。", 10.5, muted: true);
         resumeHint.TextWrapping = TextWrapping.Wrap;
         resumeHint.Margin = new Thickness(0, 0, 0, 10);
         settings.Children.Add(resumeHint);

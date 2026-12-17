@@ -5,10 +5,11 @@ using static CodexAccountSwitcher.Checks.CheckSupport;
 
 namespace CodexAccountSwitcher.Checks;
 
-internal static class DesktopResumeChecks
+internal static partial class DesktopResumeChecks
 {
     internal static async Task RunAsync()
     {
+        await VerifyQuotaPausedAsync();
         var root = Path.Combine(Path.GetTempPath(), "switcher-desktop-resume-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "sessions"));
         await File.WriteAllTextAsync(Path.Combine(root, "auth.json"), "{\"tokens\":{\"account_id\":\"account-a\"}}");
@@ -181,7 +182,7 @@ internal static class DesktopResumeChecks
         var paths = await DesktopSessionRecovery.FindTranscriptPathsAsync(Path.Combine(home, "sessions"), loaded, CancellationToken.None);
         foreach (var (id, path) in paths) {
             var state = await DesktopSessionRecovery.ReadTranscriptAsync(path, CancellationToken.None);
-            Console.WriteLine($"Loaded desktop {id}: running={state?.NeedsResume}, rollout={Path.GetFileName(path)}");
+            Console.WriteLine($"Loaded desktop {id}: resumable={state?.NeedsResume}, quotaPaused={state?.QuotaPaused}, rollout={Path.GetFileName(path)}");
         }
         var recovery = new DesktopSessionRecovery(home, transport);
         await recovery.CaptureAsync(CancellationToken.None);
