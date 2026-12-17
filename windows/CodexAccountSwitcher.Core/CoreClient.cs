@@ -34,7 +34,7 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly Task reader;
     private readonly Task stderr;
-    private readonly DesktopController desktop = new(ct => DesktopController.DiscoverAsync(ct), allowMissingInstallation: true);
+    private readonly DesktopController desktop;
     private readonly string dataPath;
     private readonly Func<bool> autoContinueDesktopSessions;
     private readonly Func<bool> autoSwitchAllowed;
@@ -49,8 +49,9 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     public event Action<string, string>? Notification;
 
     public CoreClient(string hostPath, string dataPath, string? activeHome = null, Func<bool>? autoContinueDesktopSessions = null,
-        Func<bool>? autoSwitchAllowed = null, ApplicationLog? messageLog = null)
+        Func<bool>? autoSwitchAllowed = null, ApplicationLog? messageLog = null, DesktopController? desktopController = null)
     {
+        desktop = desktopController ?? new(ct => DesktopController.DiscoverAsync(ct), allowMissingInstallation: true);
         this.dataPath = dataPath;
         MessageLog = messageLog ?? new ApplicationLog(dataPath);
         this.autoContinueDesktopSessions = autoContinueDesktopSessions ?? (() => false);
@@ -81,11 +82,13 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     public async Task CommandAsync(string command, Guid? accountID = null, bool? value = null, string? language = null,
         Guid? targetAccountID = null)
     {
-        if (command == "switch") sessionRecovery.Reset();
-        try { await SendAsync(id => new HostCommand(id, command, AccountID: accountID, TargetAccountID: targetAccountID, Value: value, Language: language)); }
+        if (command == "switch") { BeginHandoff(manual: true); sessionRecovery.Reset(); }
+        var handoffID = command == "switch" ? DesktopHandoff?.ID : null;
+        try { await SendAsync(id => new HostCommand(id, command, AccountID: accountID, TargetAccountID: targetAccountID, Value: value, Language: language), allowDuringHandoff: command == "switch"); }
         finally {
             if (command == "switch") {
                 sessionRecovery.DiscardPending();
+                FinishHandoff(handoffID);
                 context.Post(_ => Changed?.Invoke(), null);
             }
         }
@@ -103,8 +106,10 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     public Task SetAutoSwitchSettingsAsync(AutoSwitchPreferences settings)
         => SendAsync(id => new HostCommand(id, "autoSwitch", AutoSwitch: settings));
 
-    private async Task<JsonElement> SendAsync(Func<int, HostCommand> buildCommand)
+    private async Task<JsonElement> SendAsync(Func<int, HostCommand> buildCommand, bool allowDuringHandoff = false)
     {
+        if (!allowDuringHandoff && DesktopHandoff != null)
+            throw new InvalidOperationException("账号正在切换，请等待客户端启动和会话恢复完成。");
         var id = Interlocked.Increment(ref nextID);
         var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         pending[id] = completion;
@@ -136,11 +141,15 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
                     case "snapshot":
                         var state = message.GetProperty("state").Deserialize<AccountSnapshot>(AccountSnapshot.JsonOptions)
                             ?? throw new IOException("账号状态无效。");
+                        var snapshotHandoffID = DesktopHandoff?.ID;
                         context.Post(_ => {
                             if (state.Strings == null || state.Strings.Count == 0)
                                 state = state with { Strings = State.Strings };
                             var previousAccountID = State.ActiveAccountID;
                             State = state;
+                            if (!state.IsMutating && handoffFinished && !manualHandoff
+                                && snapshotHandoffID != null && DesktopHandoff?.ID == snapshotHandoffID)
+                                FinishHandoff(snapshotHandoffID);
                             if (previousAccountID != state.ActiveAccountID && state.ActiveAccountID is { } activeID)
                                 MessageLog.Add("账号", "当前账号：" + (state.Accounts.FirstOrDefault(row => row.Profile.Id == activeID)?.DisplayTitle ?? activeID.ToString()));
                             MessageLog.RecordState("automaticSwitch", "自动切换", state.AutomaticSwitchStatus);
@@ -164,7 +173,16 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
                         MessageLog.Add("系统通知", notificationTitle + "：" + notificationMessage);
                         context.Post(_ => Notification?.Invoke(notificationTitle, notificationMessage), null);
                         break;
+                    case "switchStarted":
+                        BeginHandoff();
+                        break;
                     case "switchFinished":
+                        var finishedHandoffID = DesktopHandoff?.ID;
+                        context.Post(_ => {
+                            if (finishedHandoffID == null || DesktopHandoff?.ID != finishedHandoffID) return;
+                            handoffFinished = true;
+                            if (!State.IsMutating && !manualHandoff) FinishHandoff(finishedHandoffID);
+                        }, null);
                         sessionRecovery.DiscardPending();
                         MessageLog.RecordState("desktopResume", "会话恢复", sessionRecovery.Status);
                         context.Post(_ => Changed?.Invoke(), null);
@@ -185,6 +203,7 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
         } catch (Exception ex) { failure = ex; }
         finally {
             foreach (var completion in pending.Values) completion.TrySetException(failure);
+            FinishHandoff();
             if (!lifetime.IsCancellationRequested)
                 context.Post(_ => { State = State with { Error = failure.Message }; MessageLog.RecordState("backendError", "后台", failure.Message); Changed?.Invoke(); }, null);
             lifetime.Cancel();
@@ -207,10 +226,14 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
                     } else NetworkProxy.OpenBrowser(url, dataPath);
                     break;
                 case "closeDesktop":
+                    BeginHandoff();
+                    var handoffID = DesktopHandoff!.ID;
+                    UpdateHandoff(handoffID, "正在关闭客户端并切换账号", "正在检查代理、记录会话并关闭客户端。");
                     // Reject an unavailable proxy before stopping Desktop or changing credentials.
                     await NetworkProxy.Current.CheckListenerAsync(lifetime.Token);
                     sessionRecovery.Reset();
                     if (autoContinueDesktopSessions()) await sessionRecovery.CaptureAsync(lifetime.Token);
+                    if (sessionRecovery.PreparationFailed) throw new IOException(sessionRecovery.Status);
                     MessageLog.RecordState("desktopResume", "会话恢复", sessionRecovery.Status);
                     await desktop.CloseAsync(lifetime.Token);
                     break;
@@ -223,9 +246,7 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
                     value = await eligibility.Task.WaitAsync(lifetime.Token) && await desktop.IsRunningAsync(lifetime.Token);
                     break;
                 case "reopenDesktop":
-                    await desktop.OpenAsync(lifetime.Token);
-                    await sessionRecovery.ResumeAsync(lifetime.Token);
-                    MessageLog.RecordState("desktopResume", "会话恢复", sessionRecovery.Status);
+                    await ReopenAndRecoverAsync();
                     context.Post(_ => Changed?.Invoke(), null);
                     break;
                 default: throw new IOException("未知的系统操作。");

@@ -115,6 +115,10 @@ public partial class App : Application
             updates = new DispatcherTimer();
             updates.Tick += async (_, _) => {
                 updates?.Stop();
+                if (window?.IsBusy == true) {
+                    if (updates != null) { updates.Interval = TimeSpan.FromSeconds(5); updates.Start(); }
+                    return;
+                }
                 await native.CheckUpdatesIfDueAsync();
                 ScheduleUpdateCheck();
             };

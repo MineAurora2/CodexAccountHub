@@ -69,6 +69,7 @@ internal static class DesktopCloseChecks
             await VerifyProcessTreeAsync(controller, newExecutable);
             await VerifyCancellationAsync(controller, newExecutable);
             await VerifyMultipleProcessesAsync(controller, newExecutable);
+            await VerifyReadyGateAsync(controller, newExecutable);
             await VerifySelfProtectionAsync();
             await controller.CloseAsync(CancellationToken.None);
             Console.WriteLine("PASS: closing an already stopped Desktop is harmless.");
@@ -240,6 +241,31 @@ internal static class DesktopCloseChecks
         }
         catch (IOException ex) when (ex.Message.Contains("切换器自身")) { }
         Console.WriteLine("PASS: a tree containing the switcher fails before terminating processes.");
+    }
+
+    private static async Task VerifyReadyGateAsync(DesktopController controller, string executable)
+    {
+        Prepare(executable, "delayed");
+        var timer = Stopwatch.StartNew();
+        await controller.OpenAsync(CancellationToken.None);
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+            await controller.WaitForReadyAsync(timeout.Token);
+        Require(timer.Elapsed >= TimeSpan.FromMilliseconds(2400), "Process existence must not bypass delayed display and stable-window verification.");
+        await controller.CloseAsync(CancellationToken.None);
+        foreach (var mode in new[] { "minimized", "headless", "unresponsive", "transient" }) {
+            Prepare(executable, mode);
+            await controller.OpenAsync(CancellationToken.None);
+            await WaitUntilReadyAsync(executable);
+            using var cancelled = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try {
+                await controller.WaitForReadyAsync(cancelled.Token);
+                throw new InvalidOperationException($"{mode} must never count as a ready desktop.");
+            }
+            catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
+            Require(IsRunning(executable), "Ending readiness observation must not terminate the client.");
+            await controller.CloseAsync(CancellationToken.None);
+        }
+        Console.WriteLine("PASS: delayed main-window readiness, stability interval, minimized/headless/unresponsive/transient rejection and cancellable observation.");
     }
 
     private static void Prepare(string executable, string mode = "window")

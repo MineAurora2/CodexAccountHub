@@ -192,6 +192,64 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
 
     public Task OpenNormallyAsync(CancellationToken cancellationToken) => OpenAsync(cancellationToken, normalLaunch: true);
 
+    public async Task WaitForReadyAsync(CancellationToken ct, Action<string>? progress = null)
+    {
+        var installation = await discover(ct);
+        var timer = Stopwatch.StartNew();
+        IntPtr stableWindow = IntPtr.Zero;
+        TimeSpan stableSince = default;
+        while (true) {
+            ct.ThrowIfCancellationRequested();
+            var window = IntPtr.Zero;
+            string? failure = null;
+            try { window = FindReadyWindow(installation); }
+            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception) { failure = ex.Message; }
+            if (window == IntPtr.Zero || window != stableWindow) {
+                stableWindow = window;
+                stableSince = timer.Elapsed;
+            }
+            if (window != IntPtr.Zero && timer.Elapsed - stableSince >= TimeSpan.FromSeconds(1)) return;
+            progress?.Invoke(failure ?? (timer.Elapsed >= TimeSpan.FromSeconds(15)
+                ? "仍在等待客户端主界面显示并响应；可结束等待。"
+                : "等待客户端主窗口显示并稳定响应。"));
+            await Task.Delay(250, ct);
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, IntPtr parameter);
+    private delegate bool WindowCallback(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out int processID);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out WindowRect rect);
+    [StructLayout(LayoutKind.Sequential)] private struct WindowRect { public int Left, Top, Right, Bottom; }
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
+
+    private static IntPtr FindReadyWindow(DesktopInstallation installation)
+    {
+        var processes = FindDesktopProcesses(installation);
+        try {
+            var ids = processes.Select(process => process.Id).ToHashSet();
+            var found = IntPtr.Zero;
+            EnumWindows((window, _) => {
+                GetWindowThreadProcessId(window, out var pid);
+                if (!ids.Contains(pid) || !IsWindowVisible(window) || IsIconic(window)
+                    || GetWindow(window, 4) != IntPtr.Zero
+                    || !GetClientRect(window, out var rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top) return true;
+                if (DwmGetWindowAttribute(window, 14, out var cloaked, sizeof(int)) != 0 || cloaked != 0) return true;
+                if (SendMessageTimeout(window, 0, IntPtr.Zero, IntPtr.Zero, 2, 200, out _) == IntPtr.Zero) return true;
+                found = window;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+        finally { foreach (var process in processes) process.Dispose(); }
+    }
+
     private async Task OpenAsync(CancellationToken cancellationToken, bool normalLaunch)
     {
         cancellationToken.ThrowIfCancellationRequested();

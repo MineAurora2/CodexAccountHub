@@ -2,6 +2,14 @@ using System.Security.AccessControl;
 using CodexAccountSwitcher.Checks;
 using CodexAccountSwitcher.Core;
 
+var handoffFixtureHome = Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_HOME");
+if (handoffFixtureHome != null && File.Exists(Path.Combine(handoffFixtureHome, "handoff-host-fixture")))
+    return await DesktopHandoffChecks.RunHostFixtureAsync(handoffFixtureHome);
+if (args.FirstOrDefault() == "desktop-handoff") {
+    await DesktopHandoffChecks.RunAsync();
+    return 0;
+}
+
 if (args.FirstOrDefault() == "message-log") {
     ApplicationLogChecks.Run();
     return 0;
@@ -11,8 +19,13 @@ if (args.FirstOrDefault() == "desktop-resume") {
     await DesktopResumeChecks.RunAsync();
     return 0;
 }
-if (args.FirstOrDefault() == "desktop-resume-live" && args.Length == 2) {
-    await DesktopResumeChecks.RunLiveAsync(args[1]);
+
+if (args.FirstOrDefault() == "desktop-resume-inspect") {
+    await DesktopResumeChecks.InspectAsync();
+    return 0;
+}
+if (args.FirstOrDefault() == "desktop-resume-live" && args.Length is 2 or 3) {
+    await DesktopResumeChecks.RunLiveAsync(args[1], allowUnloaded: args.Contains("--cold"));
     return 0;
 }
 

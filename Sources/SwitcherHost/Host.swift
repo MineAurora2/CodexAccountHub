@@ -62,6 +62,7 @@ private struct NotificationEnvelope: Encodable {
     let message: String
 }
 private struct SwitchFinishedEnvelope: Encodable { let kind = "switchFinished" }
+private struct SwitchStartedEnvelope: Encodable { let kind = "switchStarted" }
 
 private struct DesktopAdapter: DesktopControlling {
     let host: Host
@@ -205,11 +206,15 @@ final class Host {
                 self?.send(NotificationEnvelope(title: title, message: message))
             }
             model.onSwitchFinished = { [weak self] in self?.send(SwitchFinishedEnvelope()) }
+            model.onSwitchStarted = { [weak self] in self?.send(SwitchStartedEnvelope()) }
             sendSnapshot(forceStrings: true)
             await model.startBackgroundUsageRefresh()
             return
         }
         guard let model = controller else { throw HostError.message("请先初始化后台。") }
+        guard !model.isSwitchingAccount else {
+            throw HostError.message("账号正在切换，请等待客户端启动和会话恢复完成。")
+        }
         if batchActive && ["add", "cancelAdd", "register", "switch", "remove", "organize", "move", "setAccountNote"].contains(request.command) {
             throw HostError.message("请先完成或取消批量登录。")
         }

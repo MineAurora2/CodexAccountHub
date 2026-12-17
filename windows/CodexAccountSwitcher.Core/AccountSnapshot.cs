@@ -150,6 +150,8 @@ public sealed record AccountSnapshot(
 
 public interface IAccountClient
 {
+    DesktopHandoffState? DesktopHandoff => null;
+    void EndDesktopWaiting() { }
     AccountSnapshot State { get; }
     string? DesktopResumeStatus => null;
     ApplicationLog? MessageLog => null;

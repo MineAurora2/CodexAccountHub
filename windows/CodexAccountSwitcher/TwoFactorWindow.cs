@@ -49,7 +49,7 @@ internal sealed class TwoFactorWindow : Window
         copyButton = new Button { Name = "CopyTwoFactorCode", Content = "复制验证码", Padding = new Thickness(14, 7, 14, 7), IsEnabled = false };
         copyButton.Click += CopyCode;
         var clear = new Button { Name = "ClearTwoFactorSecret", Content = "清空", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0) };
-        clear.Click += (_, _) => { secret.Clear(); secret.Focus(); };
+        clear.Click += (_, _) => { if (!IsEnabled) return; secret.Clear(); secret.Focus(); };
         buttons.Children.Add(copyButton); buttons.Children.Add(clear); body.Children.Add(buttons);
         status.Margin = new Thickness(0, 14, 0, 0); status.SetResourceReference(ForegroundProperty, "Muted");
         body.Children.Add(status);
@@ -88,6 +88,7 @@ internal sealed class TwoFactorWindow : Window
 
     private void CopyCode(object sender, RoutedEventArgs e)
     {
+        if (!IsEnabled) return;
         feedbackUntil = null;
         RefreshCode();
         if (!copyButton.IsEnabled) return;

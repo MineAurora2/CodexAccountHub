@@ -115,6 +115,8 @@ struct AutoSwitchControllerTests {
         let f = try AutoFixture(); defer { f.clean() }
         try await f.start()
         var finished = 0
+        var started = 0
+        f.model.onSwitchStarted = { started += 1; #expect(f.model.isSwitchingAccount) }
         f.model.onSwitchFinished = { finished += 1 }
         await f.client.set("a", [quota(5)])
         await f.client.set("b", [quota(80)])
@@ -124,6 +126,8 @@ struct AutoSwitchControllerTests {
         #expect(f.model.activeAccountID == f.profiles[1].id)
         #expect(await f.desktop.calls == ["close", "open"])
         #expect(finished == 1)
+        #expect(started == 1)
+        #expect(!f.model.isSwitchingAccount)
         #expect(f.model.automaticSwitchStatus?.contains("已自动切换") == true)
         #expect(!f.model.isMutating)
     }

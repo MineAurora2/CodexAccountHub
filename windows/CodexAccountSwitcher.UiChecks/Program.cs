@@ -320,6 +320,7 @@ internal static partial class Program
             VerifyStartupSettingsUI(output);
             VerifyLogsUI(output);
             VerifyBackgroundRefresh(output);
+            VerifyDesktopHandoffUI(output);
             VerifyManualRefresh(output);
             VerifyUpdateFrequencyAsync().GetAwaiter().GetResult();
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
@@ -905,6 +906,13 @@ internal static partial class Program
         public AccountSnapshot State { get; set; }
         public ApplicationLog MessageLog { get; set; } = new();
         public string? DesktopResumeStatus { get; set; }
+        public DesktopHandoffState? DesktopHandoff { get; set; }
+        public int EndWaitingCalls { get; private set; }
+        public void EndDesktopWaiting() {
+            EndWaitingCalls++;
+            if (DesktopHandoff != null) DesktopHandoff = DesktopHandoff with { Stage = "正在结束等待", CanEndWaiting = false };
+            RaiseChanged();
+        }
         public FixtureClient() {
             var id = Guid.Parse("11111111-1111-1111-1111-111111111111");
             var time = new DateTimeOffset(2026, 9, 15, 9, 25, 0, TimeSpan.FromHours(8));

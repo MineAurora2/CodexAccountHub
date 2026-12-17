@@ -68,6 +68,7 @@ internal sealed class BatchLoginWindow : Window
 
     private void Parse()
     {
+        if (accounts.DesktopHandoff != null) return;
         rows = LoginImport.Parse(input.Text, accounts.State.Accounts.Select(row => row.Profile.Email).OfType<string>());
         input.Clear();
         results.Clear();
@@ -79,7 +80,7 @@ internal sealed class BatchLoginWindow : Window
 
     private async Task RunAsync()
     {
-        if (batch != null) return;
+        if (batch != null || accounts.DesktopHandoff != null) return;
         batch = new CancellationTokenSource();
         var ct = batch.Token;
         var acquired = false;

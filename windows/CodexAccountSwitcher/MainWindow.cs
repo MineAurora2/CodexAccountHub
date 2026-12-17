@@ -53,8 +53,8 @@ public sealed partial class MainWindow : Window
     private string? startupProxyError;
     private bool startupProxyChecked;
     private bool startupProxyChecking;
-    public bool IsBusy => client.State.IsMutating || proxyOperation || automatedBatchBusy;
-    internal bool IsAutomationBlocked => proxyOperation || automatedBatchBusy;
+    public bool IsBusy => IsHandoffLocked || client.State.IsMutating || proxyOperation || automatedBatchBusy;
+    internal bool IsAutomationBlocked => IsHandoffLocked || proxyOperation || automatedBatchBusy;
     public string CurrentPage => page;
     internal string DataPath => dataPath;
     private AccountSnapshot State => client.State;
@@ -109,7 +109,7 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         };
-        Closed += (_, _) => { twoFactorWindow?.Close(); batchLoginWindow?.Close(); stalenessTimer.Stop(); client.Changed -= QueueExternalChanged; this.native.Changed -= QueueExternalChanged; messageLog.Changed -= OnLogChanged; };
+        Closed += (_, _) => { handoffTimer?.Stop(); twoFactorWindow?.Close(); batchLoginWindow?.Close(); stalenessTimer.Stop(); client.Changed -= QueueExternalChanged; this.native.Changed -= QueueExternalChanged; messageLog.Changed -= OnLogChanged; };
         Render();
     }
 
@@ -117,6 +117,8 @@ public sealed partial class MainWindow : Window
 
     private void QueueExternalChanged()
     {
+        if (Dispatcher.CheckAccess()) UpdateHandoffView();
+        else Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(UpdateHandoffView));
         CaptureMessages();
         if (externalRefreshQueued || closingForExit || Dispatcher.HasShutdownStarted) return;
         externalRefreshQueued = true;
@@ -145,6 +147,7 @@ public sealed partial class MainWindow : Window
 
     private void OnExternalChanged()
     {
+        UpdateHandoffView();
         CaptureMessages();
         if (page is "note" or "categories" || organizationDialogOpen) return;
         if (page is "accounts" or "manage" && renderedAccountSignature == AccountVisualSignature()) return;
@@ -173,6 +176,7 @@ public sealed partial class MainWindow : Window
 
     internal void OpenTwoFactorWindow()
     {
+        if (IsHandoffLocked) return;
         if (twoFactorWindow == null) {
             twoFactorWindow = new TwoFactorWindow(clock, log: text => messageLog.RecordState("twoFactor", "2FA", text));
             twoFactorWindow.Closed += (_, _) => twoFactorWindow = null;
@@ -184,6 +188,7 @@ public sealed partial class MainWindow : Window
 
     internal void OpenBatchLogin()
     {
+        if (IsHandoffLocked) return;
         if (client is not IAutomatedAccountClient automation) return;
         if (batchLoginWindow == null) {
             batchLoginWindow = new BatchLoginWindow(client, automation, busy => { automatedBatchBusy = busy; Render(preserveScroll: true); }) { Owner = this };
@@ -230,10 +235,11 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetHelpText(button, (string)button.ToolTip);
         return button;
     }
-    public void Navigate(string destination) { page = destination; target = null; localError = null; Render(preserveScroll: false); }
+    public void Navigate(string destination) { if (IsHandoffLocked) return; page = destination; target = null; localError = null; Render(preserveScroll: false); }
     private async Task Run(string command, Guid? id = null, bool? value = null, string? language = null,
         Guid? targetAccountID = null)
     {
+        if (IsHandoffLocked || command == "switch" && (native.IsInstalling || automatedBatchBusy || proxyOperation)) return;
         try { await client.CommandAsync(command, id, value, language, targetAccountID); }
         catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
     }
@@ -248,7 +254,7 @@ public sealed partial class MainWindow : Window
         if (glyph != null) content.Children.Add(new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), Margin = new Thickness(0, 0, label.Length > 0 ? 7 : 0, 0), VerticalAlignment = VerticalAlignment.Center });
         if (label.Length > 0) content.Children.Add(new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
         var button = new Button { Content = content, IsEnabled = !IsBusy, Padding = new Thickness(12, 6, 12, 6), MinHeight = 32, MinWidth = 32 };
-        AutomationProperties.SetName(button, label); button.Click += (_, _) => action(); return button;
+        AutomationProperties.SetName(button, label); button.Click += (_, _) => { if (!IsHandoffLocked) action(); }; return button;
     }
     private Border Rule() => new() { Height = 1, Background = B("Line") };
     private Grid Pair(UIElement left, UIElement right)
@@ -349,6 +355,7 @@ public sealed partial class MainWindow : Window
         scrollViewer.ScrollToVerticalOffset(previousOffset);
         renderedAccountSignature = page is "accounts" or "manage" ? AccountVisualSignature() : null;
         renderedAccountStructure = page is "accounts" or "manage" ? AccountStructureSignature() : null;
+        UpdateHandoffView();
     }
 
     private Guid? DraggedAccount(IDataObject data, Guid targetID)
@@ -489,8 +496,8 @@ public sealed partial class MainWindow : Window
                     var check = new CheckBox { IsChecked = selectedAccounts.Contains(row.Profile.Id), VerticalAlignment = VerticalAlignment.Center,
                         ToolTip = O("organization_select_account", "选择账号"), Margin = new Thickness(4) };
                     AutomationProperties.SetName(check, O("organization_select_account_prefix", "选择账号：") + row.DisplayTitle);
-                    check.Checked += (_, _) => { selectedAccounts.Add(row.Profile.Id); UpdateSelectionCount(); };
-                    check.Unchecked += (_, _) => { selectedAccounts.Remove(row.Profile.Id); UpdateSelectionCount(); };
+                    check.Checked += (_, _) => { if (!IsHandoffLocked) { selectedAccounts.Add(row.Profile.Id); UpdateSelectionCount(); } };
+                    check.Unchecked += (_, _) => { if (!IsHandoffLocked) { selectedAccounts.Remove(row.Profile.Id); UpdateSelectionCount(); } };
                     rowActions.Children.Add(check);
                 }
                 rowActions.Children.Add(edit);
@@ -536,7 +543,7 @@ public sealed partial class MainWindow : Window
                 var button = new Button { Content = grid, Style = (Style)FindResource("AccountRow"), Background = active ? B("Selected") : Brushes.Transparent, IsEnabled = !IsBusy };
                 if (compact) button.Padding = new Thickness(16, 8, 16, 8);
                 AutomationProperties.SetName(button, title);
-                button.Click += (_, _) => { if (!active) { target = row; page = "switch"; Render(); } };
+                button.Click += (_, _) => { if (!IsHandoffLocked && !active) { target = row; page = "switch"; Render(); } };
                 var selection = new Border { Width = 3, Height = 24, Background = active ? B("Accent") : Brushes.Transparent,
                     HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
                 var rowContainer = new Grid(); rowContainer.Children.Add(button); rowContainer.Children.Add(selection);

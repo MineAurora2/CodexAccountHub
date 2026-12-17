@@ -12,6 +12,8 @@ open class AccountController {
     public var onLowUsage: (@MainActor (_ title: String, _ message: String) -> Void)?
     public var onAutomationNotification: (@MainActor (_ title: String, _ message: String) -> Void)?
     public var onSwitchFinished: (@MainActor () -> Void)?
+    public var onSwitchStarted: (@MainActor () -> Void)?
+    public private(set) var isSwitchingAccount = false
     public var automaticSwitchSuspended = false
     public private(set) var automaticSwitchStatus: String? {
         willSet { if newValue != automaticSwitchStatus { prepareForMutation() } }
@@ -587,7 +589,9 @@ open class AccountController {
     }
 
     private func performSwitchAccount(to id: UUID) async -> Bool {
-        defer { onSwitchFinished?() }
+        isSwitchingAccount = true
+        onSwitchStarted?()
+        defer { isSwitchingAccount = false; onSwitchFinished?() }
         do {
             try await cancelUsageRefresh()
             try await syncActiveIdentity()

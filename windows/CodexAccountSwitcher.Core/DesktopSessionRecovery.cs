@@ -21,9 +21,10 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
 {
     private DesktopResumeTarget[] targets = [];
     internal string? Status { get; private set; }
+    internal bool PreparationFailed { get; private set; }
     internal int PendingCount => targets.Length;
     internal void Clear() => targets = [];
-    internal void Reset() { Clear(); Status = null; }
+    internal void Reset() { Clear(); Status = null; PreparationFailed = false; }
     internal void DiscardPending()
     {
         if (targets.Length > 0) Status = "客户端会话尚未自动继续，未发送继续消息。请检查账号切换结果。";
@@ -39,16 +40,7 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
             if (!Directory.Exists(sessions)) { Status = "没有需要自动继续的客户端会话。"; return; }
             await transport.PrepareAsync(ct);
             var loaded = await transport.LoadedThreadIDsAsync(ct);
-            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            var paths = new Dictionary<Guid, string>();
-            foreach (var file in Directory.EnumerateFiles(sessions, "*.jsonl", options))
-            {
-                ct.ThrowIfCancellationRequested();
-                var name = Path.GetFileNameWithoutExtension(file);
-                if (name.Length < 36 || !Guid.TryParse(name[^36..], out var fileID) || !loaded.Contains(fileID)) continue;
-                if (!paths.TryGetValue(fileID, out var previous) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(previous))
-                    paths[fileID] = file;
-            }
+            var paths = await FindTranscriptPathsAsync(sessions, loaded, ct);
             var found = new List<DesktopResumeTarget>();
             foreach (var (fileID, file) in paths)
             {
@@ -58,17 +50,22 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
                     found.Add(new(state.ThreadID, file, state.TurnID, Guid.NewGuid().ToString()));
             }
             targets = found.DistinctBy(t => t.ThreadID).ToArray();
-            if (targets.Length == 0) { Status = "没有需要自动继续的客户端会话。"; return; }
+            if (targets.Length == 0) {
+                Status = $"没有需要自动继续的客户端会话。已识别 {loaded.Count} 个客户端加载的会话，找到 {paths.Count} 份会话记录；已完成或手动停止的会话不会继续。";
+                return;
+            }
             Status = $"已记录 {targets.Length} 个待继续的客户端会话。";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            PreparationFailed = true;
             Clear();
-            Status = "自动继续未准备就绪；账号仍可切换。" + FriendlyFailure(ex);
+            Status = "自动继续未准备就绪；本次切换已停止。" + FriendlyFailure(ex);
         }
     }
 
-    internal async Task ResumeAsync(CancellationToken ct, TimeSpan? verificationTimeout = null)
+    internal async Task ResumeAsync(CancellationToken ct, TimeSpan? verificationTimeout = null,
+        bool waitUntilConfirmed = false, Action<string>? progress = null)
     {
         var pending = targets;
         Clear(); // Consume once, including failures. Never re-enqueue on a later account switch.
@@ -76,24 +73,33 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
         var started = 0;
         var skipped = 0;
         var failures = new List<string>();
+        var observing = new List<(DesktopResumeTarget Target, TranscriptState Before, Stopwatch Timer)>();
         foreach (var target in pending)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                var before = await ReadTranscriptAsync(target.Path, ct);
+                var before = await ReadLatestTranscriptAsync(target, ct);
                 if (before == null || !before.NeedsResume || before.TurnID != target.TurnID)
                 { skipped++; continue; } // Completed or changed while the desktop was closing.
                 await transport.EnqueueAsync(target, ct);
+                ct.ThrowIfCancellationRequested();
                 transport.Wake(target.ThreadID);
+                if (waitUntilConfirmed) {
+                    observing.Add((target, before, Stopwatch.StartNew()));
+                    progress?.Invoke($"已请求恢复 {observing.Count} 个会话，正在确认执行记录。");
+                    continue;
+                }
                 var timer = Stopwatch.StartNew();
                 var timeout = verificationTimeout ?? TimeSpan.FromSeconds(25);
                 var observed = false;
                 while (timer.Elapsed < timeout)
                 {
-                    var after = await ReadTranscriptAsync(target.Path, ct);
+                    var after = await ReadLatestTranscriptAsync(target, ct);
                     // A new persisted task_started/complete is evidence of actual execution.
-                    if (after is { ExecutionObserved: true } && after.TurnID != before.TurnID && after.Length > before.Length)
+                    // Reopening under another account may create a shorter new
+                    // rollout file. A different persisted turn is the evidence.
+                    if (after is { ExecutionObserved: true } && after.TurnID != before.TurnID)
                     { observed = true; break; }
                     await Task.Delay(TimeSpan.FromMilliseconds(400), ct);
                 }
@@ -102,6 +108,46 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             { failures.Add($"{target.ThreadID}: " + FriendlyFailure(ex)); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            { failures.Add($"{target.ThreadID}: 队列请求超时，不会重复发送。"); }
+        }
+        if (waitUntilConfirmed) {
+            while (observing.Count > 0 || failures.Count > 0) {
+                ct.ThrowIfCancellationRequested();
+                var readFailures = new List<string>();
+                Dictionary<Guid, string> latestPaths;
+                try {
+                    latestPaths = await FindTranscriptPathsAsync(Path.Combine(codexHome, "sessions"),
+                        observing.Select(item => item.Target.ThreadID).ToHashSet(), ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) {
+                    latestPaths = [];
+                    readFailures.Add("读取会话记录失败：" + FriendlyFailure(ex));
+                }
+                foreach (var item in observing.ToArray()) {
+                    try {
+                        var after = latestPaths.TryGetValue(item.Target.ThreadID, out var path)
+                            ? await ReadTranscriptAsync(path, ct) : null;
+                        if (after == null) readFailures.Add($"{item.Target.ThreadID}: 暂时无法读取会话执行记录，继续等待。");
+                        if (after is { ExecutionObserved: true } && after.TurnID != item.Before.TurnID) {
+                            started++;
+                            observing.Remove(item);
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException) {
+                        // Keep observing transient read/migration failures; never enqueue again.
+                        readFailures.Add($"{item.Target.ThreadID}: {FriendlyFailure(ex)} 仍在等待确认。");
+                    }
+                }
+                if (observing.Count == 0 && failures.Count == 0) break;
+                Status = $"已确认恢复 {started}/{pending.Length} 个，跳过 {skipped} 个，等待确认 {observing.Count} 个，异常 {failures.Count} 个。"
+                    + (observing.Any(item => item.Timer.Elapsed >= (verificationTimeout ?? TimeSpan.FromSeconds(25)))
+                        ? "\n部分会话尚未确认开始，继续等待，不会重复发送。" : "")
+                    + (failures.Count > 0 ? "\n" + string.Join("\n", failures) : "");
+                if (readFailures.Count > 0) Status += "\n" + string.Join("\n", readFailures);
+                progress?.Invoke(Status);
+                await Task.Delay(400, ct);
+            }
         }
         Status = $"账号已切换。客户端会话：已继续 {started} 个，已完成或状态变化跳过 {skipped} 个，未确认 {failures.Count} 个。"
             + (failures.Count > 0 ? "\n" + string.Join("\n", failures) : "");
@@ -114,6 +160,47 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
         _ => "无法准备队列或读取会话，请在原会话中手动继续。"
     };
 
+    private async Task<TranscriptState?> ReadLatestTranscriptAsync(DesktopResumeTarget target, CancellationToken ct)
+    {
+        var paths = await FindTranscriptPathsAsync(Path.Combine(codexHome, "sessions"), new HashSet<Guid> { target.ThreadID }, ct);
+        return paths.TryGetValue(target.ThreadID, out var path) ? await ReadTranscriptAsync(path, ct) : null;
+    }
+
+    internal static async Task<Dictionary<Guid, string>> FindTranscriptPathsAsync(
+        string sessions, IReadOnlySet<Guid> loaded, CancellationToken ct)
+    {
+        var paths = new Dictionary<Guid, string>();
+        if (loaded.Count == 0 || !Directory.Exists(sessions)) return paths;
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var file in Directory.EnumerateFiles(sessions, "*.jsonl", options)) {
+            ct.ThrowIfCancellationRequested();
+            try {
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                    4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                using var reader = new StreamReader(stream, Encoding.UTF8, true, 4096);
+                var header = await reader.ReadLineAsync(ct);
+                if (header == null) continue;
+                using var meta = JsonDocument.Parse(header);
+                // session_meta is authoritative. Filenames may end with a rollout
+                // UUID after migration and need not end with the thread UUID.
+                if (DesktopThreadID(meta.RootElement) is not { } id || !loaded.Contains(id)) continue;
+                if (!paths.TryGetValue(id, out var previous) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(previous))
+                    paths[id] = file;
+            }
+            catch (JsonException) { /* Ignore unrelated or partially written session headers. */ }
+            catch (FileNotFoundException) { /* A desktop migration may replace a file while scanning. */ }
+        }
+        return paths;
+    }
+
+    private static Guid? DesktopThreadID(JsonElement meta)
+    {
+        if (meta.ValueKind != JsonValueKind.Object || Text(meta, "type") != "session_meta" || !meta.TryGetProperty("payload", out var payload)
+            || payload.ValueKind != JsonValueKind.Object) return null;
+        if (Text(payload, "source") != "vscode" || Text(payload, "originator") is not ("Codex Desktop" or "codex_desktop")) return null;
+        return Guid.TryParse(Text(payload, "id"), out var id) ? id : null;
+    }
+
     internal static async Task<TranscriptState?> ReadTranscriptAsync(string path, CancellationToken ct)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
@@ -123,11 +210,8 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
         var header = await reader.ReadLineAsync(ct);
         if (header == null) return null;
         using var meta = JsonDocument.Parse(header);
-        if (meta.RootElement.GetProperty("type").GetString() != "session_meta") return null;
-        var payload = meta.RootElement.GetProperty("payload");
         // VS Code uses the same source kind. Require the desktop's own originator as well.
-        if (Text(payload, "source") != "vscode" || Text(payload, "originator") is not ("Codex Desktop" or "codex_desktop")) return null;
-        if (!Guid.TryParse(Text(payload, "id"), out var id)) return null;
+        if (DesktopThreadID(meta.RootElement) is not { } id) return null;
 
         // Search backwards in bounded chunks. Long turns can place task_started far before the tail.
         const int chunkSize = 1024 * 1024;

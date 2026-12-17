@@ -28,6 +28,7 @@ public sealed partial class MainWindow
         AddTab("日志", logsLoaded ? LogsSettings() : SettingsPanel("日志"));
         tabs.SelectedIndex = selectedSettingsTab;
         tabs.SelectionChanged += (_, e) => {
+            if (IsHandoffLocked) return;
             if (ReferenceEquals(e.Source, tabs)) {
                 selectedSettingsTab = tabs.SelectedIndex;
                 if (selectedSettingsTab == 4 && !logsLoaded) {
@@ -74,6 +75,7 @@ public sealed partial class MainWindow
         };
         AutomationProperties.SetName(toggle, title);
         toggle.Click += (_, _) => {
+            if (IsHandoffLocked) return;
             try { action(toggle.IsChecked == true); }
             catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
         };
@@ -214,6 +216,7 @@ public sealed partial class MainWindow
         }
         void Save(AutoSwitchPreferences updated)
         {
+            if (IsHandoffLocked) return;
             value = updated;
             _ = SaveAsync(updated);
         }
@@ -232,6 +235,7 @@ public sealed partial class MainWindow
         frequency.Width = 110;
         AutomationProperties.SetName(frequency, "检查频率");
         frequency.SelectionChanged += (_, _) => {
+            if (IsHandoffLocked) return;
             if (frequency.SelectedIndex < 0) return;
             try { native.UpdateFrequency = frequencies[frequency.SelectedIndex]; }
             catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }

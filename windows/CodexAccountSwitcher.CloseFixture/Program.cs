@@ -18,6 +18,7 @@ internal static class Program
             return;
         }
         var mode = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "mode.txt"));
+        if (mode == "delayed") Thread.Sleep(1500);
         if (mode == "tree") StartWorker("--worker --parent");
         if (mode == "headless")
         {
@@ -41,6 +42,7 @@ internal static class Program
     private sealed class DesktopFixture : Form
     {
         private readonly string mode;
+        private System.Windows.Forms.Timer? hideTimer;
         protected override bool ShowWithoutActivation => true;
 
         public DesktopFixture(string mode)
@@ -58,6 +60,11 @@ internal static class Program
         {
             base.OnShown(e);
             Record("ready");
+            if (mode == "transient") {
+                hideTimer = new System.Windows.Forms.Timer { Interval = 250 };
+                hideTimer.Tick += (_, _) => { hideTimer.Stop(); Hide(); };
+                hideTimer.Start();
+            }
             if (mode == "unresponsive") Thread.Sleep(Timeout.Infinite);
         }
 

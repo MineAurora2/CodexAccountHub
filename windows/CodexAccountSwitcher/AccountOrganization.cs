@@ -67,8 +67,8 @@ public sealed partial class MainWindow
         var panel = new WrapPanel { Margin = new Thickness(0, 4, 0, 8) };
         foreach (var tag in State.Tags ?? []) {
             var check = new CheckBox { Content = tag.Name, IsChecked = selection.Contains(tag.Id), Margin = new Thickness(0, 4, 10, 4) };
-            check.Checked += (_, _) => { selection.Add(tag.Id); changed?.Invoke(); };
-            check.Unchecked += (_, _) => { selection.Remove(tag.Id); changed?.Invoke(); };
+            check.Checked += (_, _) => { if (!IsHandoffLocked) { selection.Add(tag.Id); changed?.Invoke(); } };
+            check.Unchecked += (_, _) => { if (!IsHandoffLocked) { selection.Remove(tag.Id); changed?.Invoke(); } };
             panel.Children.Add(check);
         }
         return panel;
@@ -84,7 +84,7 @@ public sealed partial class MainWindow
         if (labels.Count > 0) details.Children.Add(badges);
     }
     private void UpdateSelectionCount() { if (selectionCount != null) selectionCount.Text = O("organization_selected", "已选择 ") + selectedAccounts.Count; }
-    private void QueryChanged(bool clearSelection = true) { if (clearSelection) selectedAccounts.Clear(); Render(preserveScroll: true); }
+    private void QueryChanged(bool clearSelection = true) { if (IsHandoffLocked) return; if (clearSelection) selectedAccounts.Clear(); Render(preserveScroll: true); }
 
     private void OrganizationToolbar(StackPanel body, bool manage, AccountRow[] rows)
     {
@@ -99,8 +99,9 @@ public sealed partial class MainWindow
             searchCompositionActive = false;
             Dispatcher.BeginInvoke(new Action(() => { if (page is "accounts" or "manage") RefreshSearch(); }));
         });
-        search.TextChanged += (_, _) => { query.Search = search.Text; if (!searchCompositionActive) RefreshSearch(); };
+        search.TextChanged += (_, _) => { if (IsHandoffLocked) return; query.Search = search.Text; if (!searchCompositionActive) RefreshSearch(); };
         void RefreshSearch() {
+            if (IsHandoffLocked) return;
             if (!ReferenceEquals(search, searchBox)) return;
             var caret = search.CaretIndex;
             query.Search = search.Text;
@@ -126,21 +127,22 @@ public sealed partial class MainWindow
             group.Items.Insert(0, new CategoryOption(Guid.Empty, O("organization_all_groups", "全部分组")));
             group.SelectedItem = group.Items.Cast<CategoryOption>().First(g => query.Ungrouped ? g.Id == null : query.GroupID != null ? g.Id == query.GroupID : g.Id == Guid.Empty);
             group.SelectionChanged += (_, _) => {
+                if (IsHandoffLocked) return;
                 var id = (group.SelectedItem as CategoryOption)?.Id;
                 query.Ungrouped = id == null; query.GroupID = id == Guid.Empty ? null : id;
                 QueryChanged();
             };
             panel.Children.Add(group);
             var untagged = new CheckBox { Content = O("organization_untagged", "无标签"), IsChecked = query.Untagged };
-            untagged.Click += (_, _) => { query.Untagged = untagged.IsChecked == true; query.TagIDs.Clear(); QueryChanged(); };
+            untagged.Click += (_, _) => { if (IsHandoffLocked) return; query.Untagged = untagged.IsChecked == true; query.TagIDs.Clear(); QueryChanged(); };
             panel.Children.Add(untagged);
             panel.Children.Add(TagChecks(query.TagIDs, () => { query.Untagged = false; QueryChanged(); }));
             var all = new CheckBox { Content = O("organization_match_all_selected_tags", "包含全部选中标签"), IsChecked = query.MatchAll };
-            all.Click += (_, _) => { query.MatchAll = all.IsChecked == true; QueryChanged(); };
+            all.Click += (_, _) => { if (IsHandoffLocked) return; query.MatchAll = all.IsChecked == true; QueryChanged(); };
             panel.Children.Add(all);
             var sort = new ComboBox { ItemsSource = new[] { O("organization_manual_order", "手动顺序"), O("organization_name_ascending", "名称升序"), O("organization_recently_used", "最近使用优先"), O("organization_weekly_remaining_high_to_low", "周剩余额度从高到低") }, SelectedIndex = (int)query.Sort, Margin = new Thickness(0, 6, 0, 6) };
             AutomationProperties.SetName(sort, O("organization_sort", "排序")); activeComboBoxes.Add(sort);
-            sort.SelectionChanged += (_, _) => { query.Sort = (AccountSort)sort.SelectedIndex; QueryChanged(false); };
+            sort.SelectionChanged += (_, _) => { if (IsHandoffLocked) return; query.Sort = (AccountSort)sort.SelectedIndex; QueryChanged(false); };
             panel.Children.Add(sort);
         }
         if (manage && batchMode) {

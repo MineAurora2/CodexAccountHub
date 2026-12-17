@@ -23,7 +23,7 @@ try {
     $proxyArguments = @('run', '--project', 'windows/CodexAccountSwitcher.Checks', '-c', 'Release', '--', 'proxy', $hostPath)
     if ($LiveProxy) { $proxyArguments += '--live' }
     Invoke-Check 'dotnet' $proxyArguments
-    foreach ($check in @('totp', 'batch-login', 'windows-update', 'host-exit', 'runtime-cache', 'desktop-resume', 'message-log')) {
+    foreach ($check in @('totp', 'batch-login', 'windows-update', 'host-exit', 'runtime-cache', 'desktop-resume', 'desktop-handoff', 'message-log')) {
         Invoke-Check 'dotnet' @('run', '--project', 'windows/CodexAccountSwitcher.Checks', '-c', 'Release', '--', $check)
     }
     Invoke-Check 'dotnet' @('build', 'windows/CodexAccountSwitcher.CloseFixture', '-c', 'Release', '--nologo')
