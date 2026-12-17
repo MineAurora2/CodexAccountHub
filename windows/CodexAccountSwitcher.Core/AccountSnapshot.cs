@@ -121,7 +121,7 @@ public sealed record AccountRow(
         : Profile.PreferredTitle;
 }
 
-public sealed record Preferences(string Language = "simplifiedChinese", bool ShowsMenuBarPercentage = true, bool ShowsFiveHourUsage = true,
+public sealed record Preferences(bool ShowsMenuBarPercentage = true, bool ShowsFiveHourUsage = true,
     string StatusBarUsageWindow = "fiveHour", bool AutoResetEnabled = false, int? LowUsageThreshold = null);
 public sealed record AccountSnapshot(
     AccountRow[] Accounts,

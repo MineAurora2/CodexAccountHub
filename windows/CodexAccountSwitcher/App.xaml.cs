@@ -18,6 +18,7 @@ namespace CodexAccountSwitcher;
 
 public partial class App : Application
 {
+    public const string DisplayName = "Codex账号切换器";
     public static Uri IconUri { get; } = new("pack://application:,,,/CodexAccountHub-windows-x64;component/app.ico");
     private readonly bool startRuntime;
     public App() : this(true) { }
@@ -45,7 +46,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         if (!startRuntime) return;
-        if (e.Args.Contains("--self-test")) { await SelfTestAsync(); return; }
+        if (e.Args.Contains("--self-test") || e.Args.Contains("--self-test-browser")) { await SelfTestAsync(e.Args.Contains("--self-test-browser")); return; }
         if (e.Args.Contains("--apply-update")) { await ApplyUpdateModeAsync(e.Args); return; }
         try {
             var dataPath = Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_HOME")
@@ -82,12 +83,12 @@ public partial class App : Application
             activationListener = ThreadPool.RegisterWaitForSingleObject(activateWindow, (_, _) =>
                 Dispatcher.BeginInvoke(new Action(() => { if (!exiting && window != null) { ApplyTheme(); window.OpenWindow(); } })),
                 null, Timeout.Infinite, false);
-            tray = new Forms.NotifyIcon { Text = "CodexAccountHub" };
+            tray = new Forms.NotifyIcon { Text = DisplayName };
             RefreshTrayIcon();
             tray.Visible = true;
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
             trayMenu = new Forms.ContextMenuStrip();
-            var openItem = new Forms.ToolStripMenuItem("CodexAccountHub");
+            var openItem = new Forms.ToolStripMenuItem(DisplayName);
             openItem.Click += (_, _) => { ApplyTheme(); window?.OpenWindow(); };
             var quitItem = new Forms.ToolStripMenuItem();
             quitItem.Click += (_, _) => _ = QuitAsync();
@@ -108,7 +109,7 @@ public partial class App : Application
             updates.Start();
             if (native.AutomaticallyCheckUpdates) _ = native.CheckUpdatesAsync();
         } catch (Exception ex) {
-            MessageBox.Show(ex.Message, "CodexAccountHub", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Error);
             await QuitAsync();
         }
     }
@@ -129,7 +130,7 @@ public partial class App : Application
             await WindowsUpdater.ApplyUpdateAsync(stagedExePath, target, parentPid, staging, relaunchInBackground);
             Shutdown(0);
         } catch (Exception ex) {
-            MessageBox.Show(ex.Message, "CodexAccountHub", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }
@@ -208,7 +209,7 @@ public partial class App : Application
             ? " (" + client.State.Text(client.State.ActiveUsageWindow == "fiveHour" ? "five_hour" : "weekly") + ")"
             : "";
         var label = active == null
-            ? "CodexAccountHub"
+            ? DisplayName
             : active.Profile.DisplayName + (percent != null ? " · " + percent + "%" + windowSuffix : "");
         tray.Text = label.Length > 63 ? label[..63] : label;
     }
@@ -275,7 +276,7 @@ public partial class App : Application
         await ReleaseRuntimeAsync();
         Shutdown();
     }
-    private async Task SelfTestAsync() {
+    private async Task SelfTestAsync(bool checkBrowser = false) {
         var root = Path.Combine(Path.GetTempPath(), "switcher-package-check-" + Guid.NewGuid());
         var result = "PASS"; var exitCode = 0;
         try {
@@ -283,12 +284,22 @@ public partial class App : Application
             var host = HostRuntime.Resolve(Assembly.GetExecutingAssembly());
             await using var core = new CoreClient(host, Path.Combine(root, "data"), Path.Combine(root, "active"));
             await core.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(30));
-            if (core.State.Settings.Language != "simplifiedChinese" || !core.State.Settings.ShowsFiveHourUsage)
-                throw new IOException("Fresh settings must default to Simplified Chinese and five-hour usage.");
+            if (core.State.Text("manage") != "管理账号" || !core.State.Settings.ShowsFiveHourUsage)
+                throw new IOException("首次运行必须显示中文文案和 5 小时用量。");
             await core.CommandAsync("fiveHour", value: true).WaitAsync(TimeSpan.FromSeconds(10));
             if (!File.Exists(Path.Combine(root, "data", "settings.json"))) throw new IOException("Shared settings were not persisted.");
             if (File.Exists(Path.Combine(root, "active", "auth.json"))) throw new IOException("Empty startup created an unexpected credential.");
             result += ": bundled .NET, extracted Swift runtime, shared host and isolated settings.";
+            PlaywrightRuntime.Initialize(Assembly.GetExecutingAssembly());
+            using var playwright = await Microsoft.Playwright.Playwright.CreateAsync();
+            result += " Embedded Playwright driver.";
+            if (checkBrowser) {
+                await using var browser = await playwright.Chromium.LaunchAsync(new() { Channel = "msedge", Headless = true });
+                var page = await browser.NewPageAsync();
+                await page.SetContentAsync("<html><body>browser-runtime-check</body></html>");
+                if (await page.Locator("body").InnerTextAsync() != "browser-runtime-check") throw new IOException("Browser runtime check failed.");
+                result += " Installed Edge automation.";
+            }
         } catch (Exception ex) { result = "FAIL: " + ex; exitCode = 1; }
         finally { if (Directory.Exists(root)) SecureFiles.DeleteOwnedDirectory(Path.GetTempPath(), root); }
         if (Environment.GetEnvironmentVariable("CODEX_SWITCHER_SELF_TEST_RESULT") is { } output) File.WriteAllText(output, result);

@@ -27,7 +27,7 @@ public sealed record NetworkProxy(bool Enabled = true, string Address = "http://
     {
         var file = Path.Combine(dataPath, "proxy.json");
         var policy = File.Exists(file)
-            ? JsonSerializer.Deserialize<NetworkProxy>(File.ReadAllText(file)) ?? throw new IOException("Invalid proxy settings.")
+            ? JsonSerializer.Deserialize<NetworkProxy>(File.ReadAllText(file)) ?? throw new IOException("代理配置无效。")
             : new NetworkProxy();
         _ = policy.Endpoint;
         Current = policy;
@@ -91,7 +91,7 @@ public sealed record NetworkProxy(bool Enabled = true, string Address = "http://
 
     public static void OpenBrowser(Uri url, string dataPath)
     {
-        if (!CoreClient.IsSafeSignInURL(url)) throw new IOException("Invalid browser address.");
+        if (!CoreClient.IsSafeSignInURL(url)) throw new IOException("浏览器地址无效。");
         if (!Current.Enabled)
         {
             using var browser = Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
@@ -112,6 +112,6 @@ public sealed record NetworkProxy(bool Enabled = true, string Address = "http://
         Current.ApplyChromiumArguments(start);
         start.ArgumentList.Add("--no-first-run");
         start.ArgumentList.Add(url.AbsoluteUri);
-        using var launched = Process.Start(start) ?? throw new IOException("Could not start the proxy browser.");
+        using var launched = Process.Start(start) ?? throw new IOException("无法启动代理浏览器。");
     }
 }

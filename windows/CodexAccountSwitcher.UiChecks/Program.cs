@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -28,6 +29,8 @@ internal static class Program
         try {
             Directory.CreateDirectory(output);
             var app = new App(false); app.InitializeComponent();
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             var client = new FixtureClient();
             var simulatedNow = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.FromHours(8));
             var window = new MainWindow(client, clock: () => simulatedNow);
@@ -61,8 +64,15 @@ internal static class Program
                 }
             }
             Render(window, Path.Combine(output, "accounts-zh.png"));
+            Assert(All<TextBlock>(window).Any(text => text.Text.StartsWith("重置于 ") && text.Text.Contains("月")),
+                "Quota reset dates must stay Chinese under an English system culture.");
             Assert(All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == "通过代理启动 Codex"),
                 "Home must provide an independent proxy launch button.");
+            Assert(All<Button>(window).Any(button => AutomationName(button) == "正常启动 Codex"),
+                "Home must also provide an independent normal launch button.");
+            Assert(All<Border>(window).Any(b => AutomationName(b) == "自动套餐：plus")
+                && All<Border>(window).Any(b => AutomationName(b) == "自动套餐：未知"),
+                "Home must show the live plan and an unknown badge after first-sync failure.");
             Assert(Math.Abs(window.ActualWidth - 420) < 2 && window.ActualHeight < 360,
                 $"Home must be a compact 420 DIP window (actual {window.ActualWidth} × {window.ActualHeight}).");
             Assert(window.ShowInTaskbar && !window.Topmost && window.WindowStyle == WindowStyle.SingleBorderWindow,
@@ -105,6 +115,7 @@ internal static class Program
             Assert(All<TextBlock>(window).Any(text => text.Text.Contains("强制结束") && text.Text.Contains("未保存的状态可能丢失")),
                 "Windows confirmation must explain forced termination before switching.");
             window.Navigate("manage"); Render(window, Path.Combine(output, "manage-zh.png"));
+            Assert(All<Border>(window).Any(b => AutomationName(b) == "自动套餐：plus"), "Manage must show automatic plan badges too.");
             Assert(All<TextBlock>(window).Count(text => text.Text.Contains("@example.test")) == 2, "Manage must show account email addresses.");
             Assert(!All<TextBlock>(window).Any(text => text.Text is "Personal" or "Studio"), "Manage must not duplicate the email with a display-name row.");
             var addHint = All<TextBlock>(window).Single(text => text.Text == client.State.Text("sign_in_hint"));
@@ -140,7 +151,8 @@ internal static class Program
             Assert(All<TextBox>(window).Any(box => box.Text == "http://127.0.0.1:7890"), "Proxy settings must show the default address.");
             Assert(All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == "测试代理") &&
                 All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == "保存并重启软件"), "Proxy settings must expose connectivity testing and explicit restart.");
-            var languagePicker = All<ComboBox>(window).Single(box => box.Items.Contains("Italiano"));
+            Assert(!All<ComboBox>(window).Any(box => box.Items.Contains("Italiano") || box.Items.Contains("English") || box.Items.Contains("跟随系统"))
+                && !All<TextBlock>(window).Any(text => text.Text == "语言"), "Settings must have no language controls or heading.");
             var fiveHour = All<CheckBox>(window).Single(toggle => System.Windows.Automation.AutomationProperties.GetName(toggle) == "显示 5 小时用量");
             fiveHour.IsChecked = true; fiveHour.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             Assert(client.Commands.Single() == "fiveHour:True", "Settings must save immediately.");
@@ -149,8 +161,6 @@ internal static class Program
             experiment.IsChecked = true; experiment.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             Assert(client.Commands.SequenceEqual(new[] { "fiveHour:True", "autoReset:True" }),
                 "The auto-reset toggle must send the setting to the shared host.");
-            languagePicker.SelectedItem = "Italiano";
-            Assert(client.Commands.Last() == "language:italian", "Selecting Italian must reach the shared host.");
             var reminder = All<ComboBox>(window).Single(box => System.Windows.Automation.AutomationProperties.GetName(box) == "低额度提醒");
             Assert(reminder.SelectedItem as string == "关闭", "Low usage reminders must start off.");
             reminder.SelectedItem = "10%";
@@ -233,8 +243,10 @@ internal static class Program
             VerifyHomeSearchUI(output);
             VerifyOrganizationUI(output);
             VerifyTwoFactorUI(output);
+            VerifyPlanBadges(output);
             VerifyStartupSettingsUI(output);
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
+            BatchLoginUiChecks.Run(client);
             Console.WriteLine("PASS: native taskbar window, focus persistence, compact home, full-row confirmation, management, immediate settings and optional five-hour usage.");
             Console.WriteLine(output);
             return 0;
@@ -244,7 +256,11 @@ internal static class Program
     private static void VerifyStartupSettingsUI(string output)
     {
         var defaults = JsonSerializer.Deserialize<Preferences>("{}")!;
-        Assert(defaults.Language == "simplifiedChinese" && defaults.ShowsFiveHourUsage, "Native defaults must match the Swift settings defaults.");
+        Assert(defaults.ShowsFiveHourUsage && !JsonSerializer.Serialize(defaults).Contains("Language"), "Native settings must have no language option.");
+        foreach (var legacyLanguage in new[] { "system", "english", "italian", "simplifiedChinese" }) {
+            var legacy = JsonSerializer.Deserialize<Preferences>("{\"Language\":\"" + legacyLanguage + "\",\"ShowsFiveHourUsage\":false}")!;
+            Assert(!legacy.ShowsFiveHourUsage && !JsonSerializer.Serialize(legacy).Contains("Language"), "Old native preferences must ignore only the obsolete language field.");
+        }
         var registryRoot = @"Software\CodexAccountSwitcher.Tests\" + Guid.NewGuid().ToString("N");
         var executable = @"C:\Fixture\Switcher.exe";
         NativeSettings Settings() => new(null, null, null, null, () => executable, WindowsUpdater.PublicKeySpkiBase64,
@@ -325,6 +341,50 @@ internal static class Program
         Console.WriteLine("PASS: Chinese/five-hour defaults, isolated startup registration, persisted opt-out and asynchronous startup proxy checks.");
     }
 
+    private static string AutomationName(DependencyObject value) => System.Windows.Automation.AutomationProperties.GetName(value);
+
+    private static void VerifyPlanBadges(string output)
+    {
+        var client = new FixtureClient();
+        var original = client.State;
+        var now = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.FromHours(8));
+        var window = new MainWindow(client, clock: () => now);
+        try {
+            foreach (var page in new[] { "accounts", "manage" }) {
+                foreach (var plan in new[] { "free", " PLUS ", "pro", "business", "", "failed", "stale" }) {
+                    var expected = plan switch { "" => "待同步", "failed" => "未知", "stale" => "pro", _ => plan.Trim().ToLowerInvariant() };
+                    var presentation = plan switch {
+                        "" => new SubscriptionPresentation("pending"),
+                        "failed" => new SubscriptionPresentation("pending", RequiresUpdateImmediately: true, RefreshError: "Network timeout"),
+                        "stale" => new SubscriptionPresentation("active", PlanType: "pro", FetchedAt: now.AddHours(-1), StaleAfter: now.AddMinutes(-50), RefreshError: "Network timeout"),
+                        _ => new SubscriptionPresentation("active", PlanType: plan, FetchedAt: now, StaleAfter: now.AddMinutes(10))
+                    };
+                    foreach (var identity in new[] { "title", "note", "missing", "long" }) {
+                        var profile = original.Accounts[0].Profile with {
+                            Note = identity == "note" ? "工作账号" : null,
+                            Email = identity == "missing" ? null : identity == "long" ? new string('a', 120) + "@example.test" : "personal@example.test"
+                        };
+                        client.State = original with { Accounts = [original.Accounts[0] with { Profile = profile, SubscriptionView = presentation }] };
+                        window.Navigate(page);
+                        Render(window, Path.Combine(output, "plan-badge-" + page + ".png"));
+                        var badge = All<Border>(window).Single(b => AutomationName(b) == "自动套餐：" + expected);
+                        var line = (Grid)badge.Parent;
+                        var address = line.Children.OfType<TextBlock>().Single();
+                        Assert(Grid.GetColumn(address) == 1 && badge.ActualWidth > 0 && address.ActualWidth > 0,
+                            "Plan badge must appear immediately before the account identity in both views.");
+                        Assert(address.TranslatePoint(new Point(), window).X >= badge.TranslatePoint(new Point(), window).X + badge.ActualWidth,
+                            "Badge must not overlap the email, including long addresses.");
+                        if (identity == "note") Assert(address.Text == profile.Email, "With a note, the badge belongs on the email line.");
+                        if (plan == "stale") Assert(badge.ToolTip is string tip && tip.Contains("Network timeout") && tip.Contains("待更新"),
+                            "Cached plan badges must explain their stale state and refresh failure.");
+                    }
+                }
+            }
+        }
+        finally { window.CloseForExit(); }
+        Console.WriteLine("PASS: automatic plan badges in home and management, subscription states, notes, missing and long emails.");
+    }
+
     private static void VerifyTwoFactorUI(string output)
     {
         var now = DateTimeOffset.FromUnixTimeSeconds(29);
@@ -385,7 +445,7 @@ internal static class Program
 
         string? copied = null;
         var clipboardBusy = false;
-        var copyTool = new TwoFactorWindow((zh, en) => en, () => now, value => {
+        var copyTool = new TwoFactorWindow(() => now, value => {
             if (clipboardBusy) throw new System.Runtime.InteropServices.ExternalException("Clipboard busy");
             copied = value;
         });
@@ -394,17 +454,17 @@ internal static class Program
             Named<TextBox>(copyTool, "TwoFactorSecret").Text = "ER5HB5I72UDKN4VTRQI4HOLHYS7HHEZ2";
             now = DateTimeOffset.FromUnixTimeSeconds(30);
             Click(copyTool, "CopyTwoFactorCode");
-            Assert(copied == "766595" && Named<TextBlock>(copyTool, "TwoFactorStatus").Text == "Code copied.",
+            Assert(copied == "766595" && Named<TextBlock>(copyTool, "TwoFactorStatus").Text == "验证码已复制。",
                 "Copy must recompute at click time, even before the timer refreshes.");
             clipboardBusy = true;
             Click(copyTool, "CopyTwoFactorCode");
-            Assert(Named<TextBlock>(copyTool, "TwoFactorStatus").Text.Contains("Clipboard unavailable"), "Clipboard failure must allow retry.");
+            Assert(Named<TextBlock>(copyTool, "TwoFactorStatus").Text.Contains("剪贴板暂时不可用"), "Clipboard failure must allow retry.");
             clipboardBusy = false;
             Click(copyTool, "CopyTwoFactorCode");
             now = now.AddSeconds(4); copyTool.RefreshCode();
             Assert(Named<TextBlock>(copyTool, "TwoFactorStatus").Text == "", "Copy feedback must expire.");
             Named<TextBox>(copyTool, "TwoFactorSecret").Text = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-            Render(copyTool, Path.Combine(output, "two-factor-en.png"));
+            Render(copyTool, Path.Combine(output, "two-factor-copy-zh.png"));
         }
         finally { copyTool.Close(); }
         Console.WriteLine("PASS: 2FA window reuse, code refresh, validation, clipboard feedback, cleanup and main-window independence.");
@@ -770,7 +830,7 @@ internal static class Program
                     "loaded", SubscriptionView: personalSub),
                 new(new(Guid.Parse("22222222-2222-2222-2222-222222222222"), "Studio", "studio@example.test"), "S", new(56, time.AddHours(1), 68, time.AddHours(-1)), null,
                     SubscriptionView: studioSub)
-            ], id, new("simplifiedChinese", ShowsFiveHourUsage: false), false, false, true, null, new() {
+            ], id, new(ShowsFiveHourUsage: false), false, false, true, null, new() {
                 ["usage"] = "用量", ["resets"] = "重置于", ["reset_credits"] = "重置次数", ["unknown"] = "未知", ["left"] = "% 剩余", ["manage"] = "管理账号", ["settings"] = "设置", ["quit"] = "退出应用",
                 ["subscription_live_pending"] = "订阅日期：待同步", ["subscription_live_until"] = "有效至 %@",
                 ["subscription_live_active"] = "订阅已生效", ["subscription_live_inactive"] = "无有效订阅",
@@ -794,9 +854,9 @@ internal static class Program
                 ["auto_reset_hint"] = "到期前 10 分钟自动使用所有已保存账号的 reset；应用须运行且电脑保持唤醒。", ["open_reset_log"] = "打开日志文件夹",
                 ["show_menu_bar_percentage"] = "在菜单栏显示百分比", ["show_tray_percentage"] = "在系统托盘显示百分比", ["status_bar_usage_window"] = "状态栏显示额度",
                 ["status_bar_usage_window_hint"] = "账号没有 5 小时额度时，状态栏百分比和低额度提醒使用 7 天额度。",
-                ["show_five_hour_usage"] = "显示 5 小时用量", ["language"] = "语言",
+                ["show_five_hour_usage"] = "显示 5 小时用量",
                 ["remove_body_windows"] = "此操作只会移除这台电脑上保存的本地账号档案。",
-                ["system_default"] = "跟随系统", ["english"] = "English", ["simplified_chinese"] = "简体中文", ["italian"] = "Italiano", ["five_hour"] = "5 小时", ["weekly"] = "7 天",
+                ["five_hour"] = "5 小时", ["weekly"] = "7 天",
                 ["automatically_check_updates"] = "自动检查更新", ["update_check_hint"] = "每小时检查一次，有新版本时显示蓝点。",
                 ["update_available"] = "发现新版本 %@", ["update_action"] = "更新…", ["update_installing"] = "正在安装…",
                 ["update_downloading"] = "正在下载更新… %@%", ["update_download_failed"] = "更新下载失败。",

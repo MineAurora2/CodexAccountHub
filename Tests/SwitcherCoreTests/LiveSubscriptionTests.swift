@@ -305,7 +305,6 @@ struct LiveSubscriptionTests {
         let cachedPresentation = SubscriptionPresentation(state: reloaded.subscriptionStates[active.id] ?? .idle, historical: nil)
         #expect(cachedPresentation.isWaitingForRefresh)
         #expect(cachedPresentation.needsUpdate(at: now))
-        await reloaded.setLanguage(.simplifiedChinese)
         #expect(reloaded.subscriptionStates[active.id] == .cached(latest))
         let cachedRow = try #require(reloaded.snapshot(includeStrings: false).accounts.first { $0.profile.id == active.id })
         #expect(cachedRow.subscriptionView.isWaitingForRefresh && cachedRow.subscriptionView.requiresUpdateImmediately)

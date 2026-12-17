@@ -6,7 +6,7 @@ namespace CodexAccountSwitcher.Core;
 public static class SecureFiles
 {
     private static readonly SecurityIdentifier User = WindowsIdentity.GetCurrent().User
-        ?? throw new InvalidOperationException("Windows user identity is unavailable.");
+        ?? throw new InvalidOperationException("无法获取 Windows 用户身份。");
 
     public static void RejectLinks(string path)
     {
@@ -14,7 +14,7 @@ public static class SecureFiles
         for (var depth = 0; depth < 4 && !string.IsNullOrEmpty(current); depth++, current = Path.GetDirectoryName(current))
             if ((File.Exists(current) || Directory.Exists(current))
                 && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Account storage cannot use symbolic links or junctions.");
+                throw new IOException("账号存储不能使用符号链接或目录联接。");
     }
 
     public static void CreatePrivateDirectory(string path)
@@ -83,7 +83,7 @@ public static class SecureFiles
         var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var fullPath = Path.GetFullPath(path);
         if (!fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Cleanup path is outside account storage.");
+            throw new IOException("清理路径不在账号存储目录内。");
         RejectLinks(fullPath);
         if (!Directory.Exists(fullPath)) return;
         // Check each level before descending; do not traverse reparse points.

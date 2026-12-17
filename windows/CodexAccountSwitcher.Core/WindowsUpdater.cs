@@ -89,21 +89,21 @@ public static class WindowsUpdater
         string publicKeySpkiBase64 = PublicKeySpkiBase64)
     {
         var manifest = JsonSerializer.Deserialize<WindowsUpdateManifest>(json, ManifestJsonOptions)
-            ?? throw new InvalidDataException("Empty Windows update manifest.");
+            ?? throw new InvalidDataException("Windows 更新清单为空。");
 
         if (string.IsNullOrEmpty(manifest.Version) || !SemverRegex.IsMatch(manifest.Version))
-            throw new InvalidDataException("Invalid Windows update version.");
+            throw new InvalidDataException("Windows 更新版本无效。");
         if (manifest.Tag != "v" + manifest.Version)
-            throw new InvalidDataException("Mismatched Windows update tag.");
+            throw new InvalidDataException("Windows 更新标签不匹配。");
 
         var expectedUrl = $"https://github.com/{Repository}/releases/download/{manifest.Tag}/{AssetName}";
         var expectedNotes = $"https://github.com/{Repository}/releases/tag/{manifest.Tag}";
         if (manifest.Url != expectedUrl || manifest.ReleaseNotesUrl != expectedNotes)
-            throw new InvalidDataException("Unexpected Windows update URL.");
+            throw new InvalidDataException("Windows 更新地址不符合预期。");
         if (manifest.Size <= 0 || manifest.Size > MaxDownloadBytes)
-            throw new InvalidDataException("Invalid Windows update file size.");
+            throw new InvalidDataException("Windows 更新文件大小无效。");
         if (string.IsNullOrEmpty(manifest.Sha256) || !Sha256Regex.IsMatch(manifest.Sha256))
-            throw new InvalidDataException("Invalid Windows update checksum format.");
+            throw new InvalidDataException("Windows 更新校验和格式无效。");
 
         if (!VerifySignature(
             manifest.Version,
@@ -114,7 +114,7 @@ public static class WindowsUpdater
             manifest.Signature,
             publicKeySpkiBase64))
         {
-            throw new CryptographicException("Invalid Windows update signature.");
+            throw new CryptographicException("Windows 更新签名无效。");
         }
 
         var nextVersion = NormalizeThreePart(Version.Parse(manifest.Version));
@@ -166,10 +166,10 @@ public static class WindowsUpdater
             update.Signature,
             publicKeySpkiBase64))
         {
-            throw new CryptographicException("Invalid Windows update signature.");
+            throw new CryptographicException("Windows 更新签名无效。");
         }
         if (update.Size <= 0 || update.Size > MaxDownloadBytes)
-            throw new InvalidDataException("Invalid Windows update file size.");
+            throw new InvalidDataException("Windows 更新文件大小无效。");
 
         var root = Path.GetFullPath(updatesRoot);
         SecureFiles.CreatePrivateDirectory(root);
@@ -182,7 +182,7 @@ public static class WindowsUpdater
             using var response = await http.GetAsync(update.DownloadUri, HttpCompletionOption.ResponseHeadersRead, ct);
             response.EnsureSuccessStatusCode();
             if (response.Content.Headers.ContentLength is { } contentLength && contentLength != update.Size)
-                throw new CryptographicException("Downloaded Windows update length does not match signed manifest.");
+                throw new CryptographicException("更新下载长度与签名清单不一致。");
 
             long totalRead = 0;
             var lastReported = -1;
@@ -196,7 +196,7 @@ public static class WindowsUpdater
                 {
                     totalRead += read;
                     if (totalRead > update.Size)
-                        throw new CryptographicException("Downloaded Windows update exceeded declared size.");
+                        throw new CryptographicException("更新下载超出声明的大小。");
                     await destination.WriteAsync(buffer.AsMemory(0, read), ct);
                     hasher.AppendData(buffer, 0, read);
                     var percent = (int)Math.Clamp(totalRead * 100L / update.Size, 0L, 100L);
@@ -210,11 +210,11 @@ public static class WindowsUpdater
             }
 
             if (totalRead != update.Size)
-                throw new CryptographicException("Downloaded Windows update was incomplete.");
+                throw new CryptographicException("更新下载不完整。");
 
             var actualSha256 = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
             if (!string.Equals(actualSha256, update.Sha256, StringComparison.Ordinal))
-                throw new CryptographicException("Downloaded Windows update checksum mismatch.");
+                throw new CryptographicException("更新文件校验和不匹配。");
 
             return new StagedWindowsUpdate(stagingDir, stagedExe);
         }
@@ -260,7 +260,7 @@ public static class WindowsUpdater
         if (!string.Equals(ComputeSha256(tempNew), expectedHash, StringComparison.Ordinal))
         {
             TryDeleteFile(tempNew);
-            throw new CryptographicException("Copied update binary failed integrity verification.");
+            throw new CryptographicException("复制的更新程序未通过完整性校验。");
         }
 
         var hadTarget = File.Exists(fullTarget);
@@ -302,7 +302,7 @@ public static class WindowsUpdater
             if (relaunchInBackground)
                 start.ArgumentList.Add("--background");
 
-            using var started = Process.Start(start) ?? throw new IOException("Could not relaunch the updated application.");
+            using var started = Process.Start(start) ?? throw new IOException("无法重新启动更新后的软件。");
         }
     }
 

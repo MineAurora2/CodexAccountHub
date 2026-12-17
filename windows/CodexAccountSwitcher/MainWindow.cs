@@ -16,6 +16,7 @@ namespace CodexAccountSwitcher;
 public sealed partial class MainWindow : Window
 {
     private const string AccountDragFormat = "CodexAccountSwitcher.AccountID";
+    private static readonly CultureInfo UiCulture = CultureInfo.GetCultureInfo("zh-CN");
     private readonly IAccountClient client;
     private readonly NativeSettings native;
     private readonly UpdateRestartHooks restartHooks;
@@ -27,6 +28,8 @@ public sealed partial class MainWindow : Window
     private readonly List<ComboBox> activeComboBoxes = [];
     private ScrollViewer? scrollViewer;
     private TwoFactorWindow? twoFactorWindow;
+    private BatchLoginWindow? batchLoginWindow;
+    private bool automatedBatchBusy;
     private string page = "accounts";
     private AccountRow? target;
     private string? localError;
@@ -40,13 +43,11 @@ public sealed partial class MainWindow : Window
     private string? startupProxyError;
     private bool startupProxyChecked;
     private bool startupProxyChecking;
-    public bool IsBusy => client.State.IsMutating || proxyOperation;
+    public bool IsBusy => client.State.IsMutating || proxyOperation || automatedBatchBusy;
     public string CurrentPage => page;
     internal string DataPath => dataPath;
     private AccountSnapshot State => client.State;
     private string T(string key) => State.Text(key);
-    private string P(string chinese, string english) => State.Settings.Language == "simplifiedChinese" ||
-        (State.Settings.Language == "system" && CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh") ? chinese : english;
     private Brush B(string key) => (Brush)FindResource(key);
 
     public MainWindow(
@@ -71,7 +72,7 @@ public sealed partial class MainWindow : Window
         stalenessTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         stalenessTimer.Tick += (_, _) => RefreshIfVisible();
         Icon = System.Windows.Media.Imaging.BitmapFrame.Create(App.IconUri);
-        Title = "CodexAccountHub"; Width = 420; SizeToContent = SizeToContent.Height;
+        Title = App.DisplayName; Width = 420; SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.SingleBorderWindow; ResizeMode = ResizeMode.CanMinimize;
         Background = B("Surface"); ShowInTaskbar = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -94,7 +95,7 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         };
-        Closed += (_, _) => { twoFactorWindow?.Close(); stalenessTimer.Stop(); client.Changed -= OnExternalChanged; this.native.Changed -= OnExternalChanged; };
+        Closed += (_, _) => { twoFactorWindow?.Close(); batchLoginWindow?.Close(); stalenessTimer.Stop(); client.Changed -= OnExternalChanged; this.native.Changed -= OnExternalChanged; };
         Render();
     }
 
@@ -127,12 +128,22 @@ public sealed partial class MainWindow : Window
     internal void OpenTwoFactorWindow()
     {
         if (twoFactorWindow == null) {
-            twoFactorWindow = new TwoFactorWindow(P, clock);
+            twoFactorWindow = new TwoFactorWindow(clock);
             twoFactorWindow.Closed += (_, _) => twoFactorWindow = null;
         }
         twoFactorWindow.Show();
         if (twoFactorWindow.WindowState == WindowState.Minimized) twoFactorWindow.WindowState = WindowState.Normal;
         twoFactorWindow.Activate();
+    }
+
+    internal void OpenBatchLogin()
+    {
+        if (client is not IAutomatedAccountClient automation) return;
+        if (batchLoginWindow == null) {
+            batchLoginWindow = new BatchLoginWindow(client, automation, busy => { automatedBatchBusy = busy; Render(preserveScroll: true); }) { Owner = this };
+            batchLoginWindow.Closed += (_, _) => batchLoginWindow = null;
+        }
+        batchLoginWindow.Show(); batchLoginWindow.Activate();
     }
 
     public void OpenWindow()
@@ -181,7 +192,7 @@ public sealed partial class MainWindow : Window
         if (startupProxyError != null && page == "accounts") {
             var warning = Text(startupProxyError, 11, muted: true);
             warning.TextWrapping = TextWrapping.Wrap;
-            var row = Pair(warning, Button(P("网络代理", "Network proxy"), () => Navigate("settings")));
+            var row = Pair(warning, Button("网络代理", () => Navigate("settings")));
             row.Margin = new Thickness(20, 12, 20, 0);
             body.Children.Add(row);
         }
@@ -196,7 +207,7 @@ public sealed partial class MainWindow : Window
             commands.Children.Add(HomeSearchButton());
             var twoFactor = Button("2FA", OpenTwoFactorWindow);
             twoFactor.Margin = new Thickness(8, 0, 0, 0);
-            twoFactor.ToolTip = P("2FA 双因素认证码生成器", "2FA code generator");
+            twoFactor.ToolTip = "2FA 双因素认证码生成器";
             twoFactor.IsEnabled = true;
             commands.Children.Add(twoFactor);
             var settings = Button("", () => Navigate("settings"), "\uE713");
@@ -212,19 +223,25 @@ public sealed partial class MainWindow : Window
             commands.Children.Add(settings);
             var heading = Pair(Text(T("accounts"), 20, bold: true), commands);
             heading.Margin = new Thickness(20, 16, 20, 16); body.Children.Add(heading);
-            var launch = Button(NetworkProxy.Current.Enabled ? P("通过代理启动 Codex", "Launch Codex with proxy") : P("启动 Codex", "Launch Codex"),
+            var launch = Button(NetworkProxy.Current.Enabled ? "通过代理启动 Codex" : "启动 Codex",
                 async () => await LaunchCodexAsync(), "\uE768");
-            launch.Margin = new Thickness(20, 0, 20, 12);
-            launch.HorizontalAlignment = HorizontalAlignment.Right;
+            var launchButtons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(20, 0, 20, 8) };
+            var normalLaunch = Button("正常启动 Codex", async () => await LaunchCodexAsync(normalLaunch: true), "\uE768");
+            normalLaunch.ToolTip = "按系统默认方式打开，不注入本工具代理；允许使用 Windows 系统代理。已运行的客户端会保持原来的网络方式。";
+            normalLaunch.Margin = new Thickness(0, 0, 8, 4);
+            normalLaunch.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling;
+            launchButtons.Children.Add(normalLaunch);
+            launch.Margin = new Thickness(0, 0, 0, 4);
             launch.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling;
-            body.Children.Add(launch);
+            launchButtons.Children.Add(launch);
+            body.Children.Add(launchButtons);
         } else {
             var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 16, 20, 16) };
             header.Children.Add(Button("", () => Navigate(page is "remove" or "note" or "categories" ? "manage" : "accounts"), "\uE72B"));
             AutomationProperties.SetName(header.Children[0], T("back"));
             var title = target != null && page is "switch" or "remove"
                 ? T(page + "_title").Replace("%@", target.Profile.ConfirmationTitle)
-                : page == "categories" ? O("organization_manage_categories", "标签与分组管理", "Manage categories")
+                : page == "categories" ? O("organization_manage_categories", "标签与分组管理")
                 : T(page switch { "settings" => "settings", "note" => "edit_account_note", _ => "accounts" });
             var heading = Text(title, 20, bold: true); heading.Margin = new Thickness(12, 0, 0, 0); header.Children.Add(heading);
             body.Children.Add(header);
@@ -261,8 +278,32 @@ public sealed partial class MainWindow : Window
         var now = clock();
         var block = Text(presentation.FormatPrimary(now, T), 10.5, muted: true);
         if (presentation.NeedsUpdate(now)) block.Foreground = B("Warning");
-        block.ToolTip = presentation.FormatDetail(now, T, CultureInfo.CurrentCulture);
+        block.ToolTip = presentation.FormatDetail(now, T, UiCulture);
         return block;
+    }
+
+    private UIElement WithPlanBadge(TextBlock identity, AccountRow row)
+    {
+        var presentation = row.SubscriptionView ?? new SubscriptionPresentation("pending");
+        var now = clock();
+        var plan = presentation.PlanType?.Trim().ToLowerInvariant();
+        var label = Text(!string.IsNullOrEmpty(plan) ? plan : string.IsNullOrEmpty(presentation.RefreshError) ? "待同步" : "未知",
+            10.5, muted: true);
+        if (presentation.NeedsUpdate(now)) label.Foreground = B("Warning");
+        var badge = new Border {
+            CornerRadius = new CornerRadius(3), Background = B("Hover"), Padding = new Thickness(4, 2, 4, 2),
+            Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
+            Child = label, ToolTip = presentation.FormatDetail(now, T, UiCulture)
+        };
+        AutomationProperties.SetName(badge, "自动套餐：" + label.Text);
+        var line = new Grid();
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line.ColumnDefinitions.Add(new ColumnDefinition());
+        line.Children.Add(badge);
+        identity.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(identity, 1);
+        line.Children.Add(identity);
+        return line;
     }
 
     private void Accounts(StackPanel body, bool manage)
@@ -288,8 +329,9 @@ public sealed partial class MainWindow : Window
             var title = row.DisplayTitle;
             var name = Text(title, 14, bold: true);
             name.ToolTip = title;
+            UIElement nameLine = row.Profile.LabeledEmail == null ? WithPlanBadge(name, row) : name;
             if (manage) {
-                details.Children.Add(name);
+                details.Children.Add(nameLine);
             } else {
                 var staleError = row.UsageStatus == "stale" && !string.IsNullOrEmpty(row.UsageError) ? row.UsageError : null;
                 UIElement headerRight;
@@ -302,7 +344,7 @@ public sealed partial class MainWindow : Window
                 } else {
                     headerRight = Text("", 10.5, muted: true);
                 }
-                details.Children.Add(Pair(name, headerRight));
+                details.Children.Add(Pair(nameLine, headerRight));
                 if (row.Usage is { } usage) {
                     if (State.Settings.ShowsFiveHourUsage && usage.FiveHourRemainingPercent is { } five && usage.FiveHourResetsAt is { } time)
                         details.Children.Add(UsageLine(T("five_hour"), five, Reset(time, false)));
@@ -313,7 +355,7 @@ public sealed partial class MainWindow : Window
                 } else { var missing = Text(row.UsageStatus == "idle" ? T("usage") + " —" : T("usage_unavailable"), 10.5, muted: true); missing.ToolTip = row.UsageError; details.Children.Add(missing); }
                 UIElement accountInfo = BuildSubscriptionLine(row);
                 if (row.Usage is { } infoUsage) {
-                    var resetCredits = Text(T("reset_credits") + ": " + (infoUsage.ResetCreditsRemaining?.ToString(CultureInfo.CurrentCulture) ?? T("unknown")), 10.5, muted: true);
+                    var resetCredits = Text(T("reset_credits") + ": " + (infoUsage.ResetCreditsRemaining?.ToString(UiCulture) ?? T("unknown")), 10.5, muted: true);
                     resetCredits.Margin = new Thickness(8, 0, 0, 0);
                     accountInfo = Pair(accountInfo, resetCredits);
                 }
@@ -322,7 +364,7 @@ public sealed partial class MainWindow : Window
             if (row.Profile.LabeledEmail is { } email) {
                 var address = Text(email, 11, muted: true);
                 address.ToolTip = email;
-                details.Children.Insert(1, address);
+                details.Children.Insert(1, WithPlanBadge(address, row));
             }
             CategoryBadges(details, row.Profile);
             var grid = new Grid { MinHeight = manage ? 32 : 50 };
@@ -340,8 +382,8 @@ public sealed partial class MainWindow : Window
                 var rowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 if (batchMode) {
                     var check = new CheckBox { IsChecked = selectedAccounts.Contains(row.Profile.Id), VerticalAlignment = VerticalAlignment.Center,
-                        ToolTip = O("organization_select_account", "选择账号", "Select account"), Margin = new Thickness(4) };
-                    AutomationProperties.SetName(check, O("organization_select_account_prefix", "选择账号：", "Select account: ") + row.DisplayTitle);
+                        ToolTip = O("organization_select_account", "选择账号"), Margin = new Thickness(4) };
+                    AutomationProperties.SetName(check, O("organization_select_account_prefix", "选择账号：") + row.DisplayTitle);
                     check.Checked += (_, _) => { selectedAccounts.Add(row.Profile.Id); UpdateSelectionCount(); };
                     check.Unchecked += (_, _) => { selectedAccounts.Remove(row.Profile.Id); UpdateSelectionCount(); };
                     rowActions.Children.Add(check);
@@ -395,7 +437,7 @@ public sealed partial class MainWindow : Window
                 list.Children.Add(rowContainer);
             }
         }
-        if (rows.Length == 0) { var empty = Text(State.Accounts.Length == 0 ? T("no_accounts") : O("organization_no_matching_accounts", "没有符合条件的账号", "No matching accounts"), 12, muted: true); empty.Margin = new Thickness(12, 24, 12, 24); list.Children.Add(empty); }
+        if (rows.Length == 0) { var empty = Text(State.Accounts.Length == 0 ? T("no_accounts") : O("organization_no_matching_accounts", "没有符合条件的账号"), 12, muted: true); empty.Margin = new Thickness(12, 24, 12, 24); list.Children.Add(empty); }
         body.Children.Add(new Border { Margin = new Thickness(20, 0, 20, 20), BorderBrush = B("Line"), BorderThickness = new Thickness(1),
             Background = B("ListSurface"), CornerRadius = new CornerRadius(4), Child = list });
         if (manage) {
@@ -408,7 +450,13 @@ public sealed partial class MainWindow : Window
             addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             addRow.ColumnDefinitions.Add(new ColumnDefinition());
             addRow.Children.Add(add); Grid.SetColumn(hint, 1); addRow.Children.Add(hint);
+            add.IsEnabled &= !automatedBatchBusy;
             actions.Children.Add(addRow);
+            var automatic = Button("批量自动登录", OpenBatchLogin);
+            automatic.IsEnabled = client is IAutomatedAccountClient && !IsBusy && !State.IsAddingAccount;
+            automatic.HorizontalAlignment = HorizontalAlignment.Left;
+            automatic.Margin = new Thickness(0, 0, 0, 8);
+            actions.Children.Add(automatic);
             var register = Button(T("register_current_account"), () => _ = Run("register"));
             register.IsEnabled &= !State.IsAddingAccount; register.HorizontalAlignment = HorizontalAlignment.Left;
             actions.Children.Add(register); body.Children.Add(actions);
@@ -424,9 +472,9 @@ public sealed partial class MainWindow : Window
         form.Children.Add(input);
         form.Children.Add(Text(T("account_note_hint"), 11, muted: true));
         var tagSelection = (profile.TagIDs ?? []).ToHashSet();
-        form.Children.Add(Text(O("organization_tags_multiple", "标签（可多选）", "Tags (multiple)")));
+        form.Children.Add(Text(O("organization_tags_multiple", "标签（可多选）")));
         form.Children.Add(TagChecks(tagSelection));
-        form.Children.Add(Text(O("organization_group", "分组", "Group")));
+        form.Children.Add(Text(O("organization_group", "分组")));
         var group = GroupPicker(profile.GroupID);
         form.Children.Add(group);
         var error = Text("", 11);
@@ -476,7 +524,7 @@ public sealed partial class MainWindow : Window
         return warning;
     }
 
-    private string Reset(DateTimeOffset date, bool includeDate = true) => T("resets") + " " + date.ToLocalTime().ToString(includeDate ? "MMM d HH:mm" : "HH:mm", CultureInfo.CurrentCulture);
+    private string Reset(DateTimeOffset date, bool includeDate = true) => T("resets") + " " + date.ToLocalTime().ToString(includeDate ? "M月d日 HH:mm" : "HH:mm", UiCulture);
     private Grid UsageLine(string title, int percent, string? reset, string? staleWarning = null)
     {
         var grid = new Grid { Margin = new Thickness(0, 5, 0, 0) };
@@ -545,24 +593,20 @@ public sealed partial class MainWindow : Window
         usageWindowHint.TextWrapping = TextWrapping.Wrap;
         usageWindowHint.Margin = new Thickness(0, 0, 0, 6);
         settings.Children.Add(usageWindowHint);
-        var languages = new[] { "system", "english", "simplifiedChinese", "italian" };
-        var language = TrackedComboBox(new[] { T("system_default"), T("english"), T("simplified_chinese"), T("italian") }, Array.IndexOf(languages, State.Settings.Language));
-        language.SelectionChanged += (_, _) => { if (language.SelectedIndex >= 0) _ = Run("language", language: languages[language.SelectedIndex]); };
-        var languageRow = Pair(Text(T("language")), language); languageRow.Height = 48; settings.Children.Add(languageRow);
-        var proxyHeading = Text(P("网络代理", "Network proxy"), 14, bold: true);
+        var proxyHeading = Text("网络代理", 14, bold: true);
         proxyHeading.Margin = new Thickness(0, 20, 0, 0); settings.Children.Add(proxyHeading);
-        Toggle(P("启用 HTTP 代理", "Enable HTTP proxy"), proxyDraftEnabled, value => proxyDraftEnabled = value);
+        Toggle("启用 HTTP 代理", proxyDraftEnabled, value => proxyDraftEnabled = value);
         var proxyAddress = new TextBox { Text = proxyDraftAddress, Margin = new Thickness(0, 4, 0, 8), Padding = new Thickness(6), IsEnabled = !IsBusy };
-        AutomationProperties.SetName(proxyAddress, P("代理地址", "Proxy address"));
+        AutomationProperties.SetName(proxyAddress, "代理地址");
         proxyAddress.TextChanged += (_, _) => proxyDraftAddress = proxyAddress.Text;
         settings.Children.Add(proxyAddress);
-        var proxyHint = Text(P("用于本软件、登录浏览器和 Codex 客户端。仅本机回调不走代理；修改后需保存并重启本软件。", "Applies to Switcher, its sign-in browser and Codex. Only local callbacks bypass the proxy. Save and restart Switcher to apply changes."), 10.5, muted: true);
+        var proxyHint = Text("用于本软件、登录浏览器和 Codex 客户端。仅本机回调不走代理；修改后需保存并重启本软件。", 10.5, muted: true);
         proxyHint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(proxyHint);
         var proxyButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 8) };
-        var testProxy = Button(P("测试代理", "Test proxy"), async () => await TestProxyAsync());
+        var testProxy = Button("测试代理", async () => await TestProxyAsync());
         testProxy.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling && !startupProxyChecking;
         proxyButtons.Children.Add(testProxy);
-        var saveProxy = Button(P("保存并重启软件", "Save and restart Switcher"), async () => await SaveProxyAsync());
+        var saveProxy = Button("保存并重启软件", async () => await SaveProxyAsync());
         saveProxy.Margin = new Thickness(8, 0, 0, 0);
         saveProxy.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling;
         proxyButtons.Children.Add(saveProxy); settings.Children.Add(proxyButtons);
@@ -617,13 +661,14 @@ public sealed partial class MainWindow : Window
         var version = Pair(Text(T("current_version").Replace("%@", native.Version), 12), check); version.Margin = new Thickness(0, 12, 0, 0); settings.Children.Add(version); body.Children.Add(settings);
     }
 
-    private async Task LaunchCodexAsync()
+    private async Task LaunchCodexAsync(bool normalLaunch = false)
     {
         if (IsBusy || State.IsAddingAccount || native.IsInstalling) return;
         proxyOperation = true; Render(preserveScroll: true);
         try {
             var desktop = new DesktopController(ct => DesktopController.DiscoverAsync(ct));
-            await desktop.OpenAsync(System.Threading.CancellationToken.None);
+            if (normalLaunch) await desktop.OpenNormallyAsync(System.Threading.CancellationToken.None);
+            else await desktop.OpenAsync(System.Threading.CancellationToken.None);
         } catch (Exception ex) { localError = ex.Message; }
         finally { proxyOperation = false; Render(preserveScroll: true); }
     }
@@ -635,19 +680,19 @@ public sealed partial class MainWindow : Window
         startupProxyChecked = true;
         var policy = NetworkProxy.Current;
         if (!policy.Enabled) {
-            proxyStatus = P("代理已关闭，已跳过启动检查。", "Proxy disabled; startup check skipped.");
+            proxyStatus = "代理已关闭，已跳过启动检查。";
             OnExternalChanged();
             return;
         }
         startupProxyChecking = true;
-        proxyStatus = P("正在检查启动代理连接…", "Checking proxy connection…");
+        proxyStatus = "正在检查启动代理连接…";
         OnExternalChanged();
         try {
             proxyStatus = await (test ?? policy.TestAsync)(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
         catch (Exception ex) {
-            startupProxyError = P("启动代理检查失败：", "Startup proxy check failed: ") + ex.Message;
+            startupProxyError = "启动代理检查失败：" + ex.Message;
             proxyStatus = startupProxyError;
         }
         finally {
@@ -660,9 +705,9 @@ public sealed partial class MainWindow : Window
     {
         if (IsBusy || State.IsAddingAccount || native.IsInstalling || startupProxyChecking) return;
         var policy = new NetworkProxy(proxyDraftEnabled, proxyDraftAddress);
-        proxyOperation = true; proxyStatus = P("正在测试…", "Testing…"); Render(preserveScroll: true);
+        proxyOperation = true; proxyStatus = "正在测试…"; Render(preserveScroll: true);
         try { proxyStatus = await policy.TestAsync(); startupProxyError = null; }
-        catch (Exception ex) { proxyStatus = P("代理测试失败：", "Proxy test failed: ") + ex.Message; }
+        catch (Exception ex) { proxyStatus = "代理测试失败：" + ex.Message; }
         finally { proxyOperation = false; Render(preserveScroll: true); }
     }
 
@@ -673,14 +718,14 @@ public sealed partial class MainWindow : Window
         try {
             var policy = new NetworkProxy(proxyDraftEnabled, proxyDraftAddress);
             _ = policy.Endpoint;
-            var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate Switcher.");
-            if (!restartHooks.TryBegin()) throw new InvalidOperationException(P("当前有操作正在执行，请稍后重试。", "An operation is in progress. Try again shortly."));
+            var executable = Environment.ProcessPath ?? throw new InvalidOperationException("无法定位切换器程序。");
+            if (!restartHooks.TryBegin()) throw new InvalidOperationException("当前有操作正在执行，请稍后重试。");
             reserved = true;
             policy.Save(dataPath);
             var start = new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = false };
             start.ArgumentList.Add("--restart");
             if (launchedInBackground) start.ArgumentList.Add("--background");
-            using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Could not restart Switcher.");
+            using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("无法重启切换器。");
             await restartHooks.Complete();
             reserved = false;
         } catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }

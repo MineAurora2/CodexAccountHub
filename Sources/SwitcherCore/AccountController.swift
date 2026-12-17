@@ -123,7 +123,7 @@ open class AccountController {
     }
 
     public func text(_ key: String) -> String {
-        L10n.string(key, language: settings.language)
+        L10n.string(key)
     }
 
     public func format(_ key: String, _ argument: String) -> String {
@@ -640,11 +640,42 @@ open class AccountController {
                 try await store.discardUnregisteredProfile(id: id)
             } catch {
                 reportError(NSError(domain: "CodexAccountSwitcher.Login", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "\(loginError.localizedDescription) Removing the incomplete profile also failed: \(error.localizedDescription)",
+                    NSLocalizedDescriptionKey: "\(loginError.localizedDescription)；清理未完成的账号资料也失败了：\(error.localizedDescription)",
                 ]))
                 return
             }
             if !(loginError is CancellationError) { reportError(loginError) }
+        }
+    }
+
+    /// Awaited login used by the Windows batch adapter. Secrets stay in that adapter.
+    public func addAutomatedAccount(expectedEmail: String) async throws -> UUID {
+        guard !isMutating, !isAddingAccount else { throw AccountStoreError.accountOperationInProgress }
+        isAddingAccount = true
+        defer { isAddingAccount = false }
+        let id = UUID()
+        do {
+            let home = try await store.createProfileDirectory(id: id)
+            try Task.checkCancellation()
+            let identity = try await codex.login(profileHome: home)
+            try Task.checkCancellation()
+            guard identity.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                == expectedEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+                throw AutomatedLoginError.identityMismatch
+            }
+            guard let saved = try CredentialIdentity.read(from: home), saved.accountID == identity.accountID,
+                  saved.email?.lowercased() == identity.email?.lowercased() else {
+                throw AutomatedLoginError.invalidCredential
+            }
+            let profile = AccountProfile(id: id, displayName: identity.suggestedDisplayName,
+                email: identity.email, accountID: identity.accountID, createdAt: Date(), lastUsedAt: nil)
+            try await store.addProfile(profile)
+            let registry = try await store.loadRegistry()
+            withBatchedUpdates { apply(registry) }
+            return id
+        } catch {
+            try await store.discardUnregisteredProfile(id: id)
+            throw error
         }
     }
 
@@ -712,10 +743,6 @@ open class AccountController {
         } catch {
             reportError(error)
         }
-    }
-
-    public func setLanguage(_ language: AppLanguage) async {
-        await enqueueSettingsUpdate { $0.language = language }
     }
 
     public func setShowsMenuBarPercentage(_ enabled: Bool) async {
@@ -850,7 +877,7 @@ open class AccountController {
                     if result.outcome == .reset {
                         guard let credits = refreshed.resetCredits,
                               !credits.contains(where: { $0.id == creditID && $0.status == "available" }) else {
-                            throw AutoResetError(message: "\(profile.displayName) · \(creditID): reset returned success, but the usage read did not confirm credit consumption.")
+                            throw AutoResetError(message: "\(profile.displayName) · \(creditID)：重置返回成功，但用量查询未确认重置额度已消耗。")
                         }
                     }
                     try await store.appendResetExpiryLog([ResetExpiryEvent(timestamp: Date(), event: "reset_verified",
@@ -983,4 +1010,9 @@ open class AccountController {
 private struct AutoResetError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
+}
+
+public enum AutomatedLoginError: Error, Sendable {
+    case identityMismatch
+    case invalidCredential
 }

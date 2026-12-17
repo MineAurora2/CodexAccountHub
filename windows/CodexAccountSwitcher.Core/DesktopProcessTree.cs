@@ -16,8 +16,8 @@ internal static class DesktopProcessTree
             try { if (!process.HasExited) _ = process.Handle; }
             catch (InvalidOperationException) when (HasExited(process)) { }
             catch (Win32Exception) when (HasExited(process)) { }
-            catch (InvalidOperationException ex) { throw new IOException("Could not inspect a Desktop process before switching.", ex); }
-            catch (Win32Exception ex) { throw new IOException("Could not inspect a Desktop process before switching.", ex); }
+            catch (InvalidOperationException ex) { throw new IOException("切换前无法检查 Codex 客户端进程。", ex); }
+            catch (Win32Exception ex) { throw new IOException("切换前无法检查 Codex 客户端进程。", ex); }
         }
         var children = ReadParentProcessIds().ToLookup(pair => pair.Parent, pair => pair.Id);
         var included = processes.Select(process => process.Id).ToHashSet();
@@ -25,7 +25,7 @@ internal static class DesktopProcessTree
         {
             var parent = processes[index];
             if (parent.Id == Environment.ProcessId)
-                throw new IOException("Codex Desktop contains the switcher process. Close Desktop manually before switching; the account was not changed.");
+                throw new IOException("Codex 客户端进程树包含切换器自身。请手动关闭客户端后再切换，账号未更改。");
             DateTime parentStarted;
             try
             {
@@ -34,8 +34,8 @@ internal static class DesktopProcessTree
             }
             catch (InvalidOperationException) when (HasExited(parent)) { continue; }
             catch (Win32Exception) when (HasExited(parent)) { continue; }
-            catch (InvalidOperationException ex) { throw new IOException("Could not inspect a Desktop process before switching.", ex); }
-            catch (Win32Exception ex) { throw new IOException("Could not inspect a Desktop process before switching.", ex); }
+            catch (InvalidOperationException ex) { throw new IOException("切换前无法检查 Codex 客户端进程。", ex); }
+            catch (Win32Exception ex) { throw new IOException("切换前无法检查 Codex 客户端进程。", ex); }
             foreach (var id in children[parent.Id])
             {
                 if (included.Contains(id)) continue;
@@ -53,8 +53,8 @@ internal static class DesktopProcessTree
                 catch (ArgumentException) { } // Exited before opening a handle.
                 catch (InvalidOperationException) when (child != null && HasExited(child)) { }
                 catch (Win32Exception) when (child != null && HasExited(child)) { }
-                catch (InvalidOperationException ex) { throw new IOException("Could not inspect a Desktop child process before switching.", ex); }
-                catch (Win32Exception ex) { throw new IOException("Could not inspect a Desktop child process before switching.", ex); }
+                catch (InvalidOperationException ex) { throw new IOException("切换前无法检查 Codex 客户端子进程。", ex); }
+                catch (Win32Exception ex) { throw new IOException("切换前无法检查 Codex 客户端子进程。", ex); }
                 finally { child?.Dispose(); }
             }
         }

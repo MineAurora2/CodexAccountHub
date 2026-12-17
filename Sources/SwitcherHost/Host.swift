@@ -10,8 +10,10 @@ private struct Request: Decodable, Sendable {
     var note: String?
     var lowUsageThreshold: Int?
     var value: Bool?
-    var language: String?
+    var language: String? // Legacy wire field for statusBarUsageWindow; no UI language switching.
     var error: String?
+    var operationID: Int?
+    var expectedEmail: String?
 }
 
 private struct SnapshotEnvelope: Encodable {
@@ -23,6 +25,8 @@ private struct CompletedEnvelope: Encodable {
     let kind = "completed"
     let id: Int
     let error: String?
+    var accountID: UUID? = nil
+    var errorCode: String? = nil
 }
 
 private struct PlatformEnvelope: Encodable {
@@ -30,6 +34,7 @@ private struct PlatformEnvelope: Encodable {
     let id: Int
     let method: String
     let url: String?
+    var operationID: Int? = nil
 }
 
 private struct ProtocolErrorEnvelope: Encodable {
@@ -54,8 +59,9 @@ final class Host {
     private let environment: [String: String]
     private let writeOutput: @Sendable (Data) throws -> Void
     private(set) var controller: AccountController?
-    private var lastSentLanguage: AppLanguage?
     private var nextID = 0
+    private var batchActive = false
+    private var automatedOperationID: Int?
     private var pending: [Int: CheckedContinuation<Void, any Error>] = [:]
     private var commands: [Int: Task<Void, Never>] = [:]
     private var snapshotTask: Task<Void, Never>?
@@ -85,7 +91,7 @@ final class Host {
         let id = nextID
         try await withCheckedThrowingContinuation { continuation in
             pending[id] = continuation
-            send(PlatformEnvelope(id: id, method: method, url: url?.absoluteString))
+            send(PlatformEnvelope(id: id, method: method, url: url?.absoluteString, operationID: automatedOperationID))
         }
     }
 
@@ -101,30 +107,54 @@ final class Host {
             guard commands[request.id] == nil else { return }
             commands[request.id] = Task {
                 do {
-                    try await execute(request)
-                    flushPendingSnapshot()
-                    send(CompletedEnvelope(id: request.id, error: nil))
+                    if request.command == "addAutomated" {
+                        guard batchActive, automatedOperationID == nil, let email = request.expectedEmail,
+                              let model = controller else { throw HostError.message("自动登录任务状态无效。") }
+                        automatedOperationID = request.id
+                        defer { automatedOperationID = nil }
+                        let accountID = try await model.addAutomatedAccount(expectedEmail: email)
+                        flushPendingSnapshot()
+                        send(CompletedEnvelope(id: request.id, error: nil, accountID: accountID))
+                    } else {
+                        try await execute(request)
+                        flushPendingSnapshot()
+                        send(CompletedEnvelope(id: request.id, error: nil))
+                    }
                 } catch {
                     flushPendingSnapshot()
-                    send(CompletedEnvelope(id: request.id, error: error.localizedDescription))
+                    if request.command == "addAutomated" {
+                        let code: String
+                        if error is CancellationError { code = "cancelled" }
+                        else if let loginError = error as? AutomatedLoginError {
+                            switch loginError {
+                            case .identityMismatch: code = "identityMismatch"
+                            case .invalidCredential: code = "oauthFailed"
+                            }
+                        }
+                        else if let storeError = error as? AccountStoreError, case .duplicateAccount = storeError { code = "duplicate" }
+                        else { code = "oauthFailed" }
+                        send(CompletedEnvelope(id: request.id, error: "自动登录未完成。", errorCode: code))
+                    } else {
+                        send(CompletedEnvelope(id: request.id, error: error.localizedDescription))
+                    }
                 }
                 commands[request.id] = nil
             }
         } catch {
-            send(ProtocolErrorEnvelope(error: "Invalid host command."))
+            send(ProtocolErrorEnvelope(error: "后台命令无效。"))
         }
     }
 
     private func execute(_ request: Request) async throws {
         if request.command == "initialize" {
-            guard controller == nil else { throw HostError.message("Already initialized.") }
+            guard controller == nil else { throw HostError.message("后台已经初始化。") }
             let store = AccountStore(
                 baseURL: environment["CODEX_SWITCHER_DATA_HOME"].map { URL(fileURLWithPath: $0) },
                 activeHomeURL: environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
             )
             let codex = CodexClient(openBrowser: { [self] url in
                 guard CodexClient.isSafeSignInURL(url) else {
-                    throw HostError.message("Unsupported sign-in URL.")
+                    throw HostError.message("不支持此登录地址。")
                 }
                 try await platform("openBrowser", url: url)
             })
@@ -145,54 +175,60 @@ final class Host {
             await model.startBackgroundUsageRefresh()
             return
         }
-        guard let model = controller else { throw HostError.message("Initialize the host first.") }
+        guard let model = controller else { throw HostError.message("请先初始化后台。") }
+        if batchActive && ["add", "cancelAdd", "register", "switch", "remove", "organize", "move", "setAccountNote"].contains(request.command) {
+            throw HostError.message("请先完成或取消批量登录。")
+        }
         switch request.command {
+        case "beginBatch":
+            guard !batchActive, !model.isAddingAccount, !model.isMutating else { throw HostError.message("已有账号操作正在进行。") }
+            batchActive = true
+        case "endBatch":
+            guard automatedOperationID == nil else { throw HostError.message("请等待登录清理完成。") }
+            batchActive = false
+        case "cancelAutomated":
+            if let operationID = request.operationID, operationID == automatedOperationID { commands[operationID]?.cancel() }
         case "refresh": model.refreshWeeklyUsage()
         case "add": model.addAccount()
         case "cancelAdd": model.cancelAddingAccount()
         case "register": await model.registerCurrentAccount()
         case "switch":
-            guard let id = request.accountID else { throw HostError.message("Missing account ID.") }
+            guard let id = request.accountID else { throw HostError.message("缺少账号标识。") }
             await model.switchAccount(to: id)
         case "remove":
-            guard let id = request.accountID else { throw HostError.message("Missing account ID.") }
+            guard let id = request.accountID else { throw HostError.message("缺少账号标识。") }
             await model.removeAccount(id: id)
         case "organize":
-            guard let change = request.organization else { throw HostError.message("Missing organization change.") }
+            guard let change = request.organization else { throw HostError.message("缺少分类修改内容。") }
             try await model.organize(change)
         case "setAccountNote":
             guard let id = request.accountID, let note = request.note else {
-                throw HostError.message("Missing account ID or note.")
+                throw HostError.message("缺少账号标识或备注。")
             }
             try await model.setAccountNote(id: id, note: note)
         case "move":
             guard let id = request.accountID, let targetID = request.targetAccountID else {
-                throw HostError.message("Missing account ID.")
+                throw HostError.message("缺少账号标识。")
             }
             await model.moveAccount(id: id, to: targetID)
-        case "language":
-            guard let raw = request.language, let language = AppLanguage(rawValue: raw) else {
-                throw HostError.message("Invalid language.")
-            }
-            await model.setLanguage(language)
         case "percentage":
-            guard let value = request.value else { throw HostError.message("Missing setting.") }
+            guard let value = request.value else { throw HostError.message("缺少设置值。") }
             await model.setShowsMenuBarPercentage(value)
         case "fiveHour":
-            guard let value = request.value else { throw HostError.message("Missing setting.") }
+            guard let value = request.value else { throw HostError.message("缺少设置值。") }
             await model.setShowsFiveHourUsage(value)
         case "autoReset":
-            guard let value = request.value else { throw HostError.message("Missing setting.") }
+            guard let value = request.value else { throw HostError.message("缺少设置值。") }
             await model.setAutoResetEnabled(value)
         case "statusBarUsageWindow":
             guard let raw = request.language, let window = StatusBarUsageWindow(rawValue: raw) else {
-                throw HostError.message("Invalid status bar usage window.")
+                throw HostError.message("状态栏用量周期无效。")
             }
             await model.setStatusBarUsageWindow(window)
         case "lowUsageThreshold":
             try await model.setLowUsageThreshold(request.lowUsageThreshold)
         case "dismissError": model.dismissError()
-        default: throw HostError.message("Unknown host command.")
+        default: throw HostError.message("未知的后台命令。")
         }
     }
 
@@ -214,9 +250,7 @@ final class Host {
 
     private func sendSnapshot(forceStrings: Bool = false) {
         guard let model = controller else { return }
-        let includeStrings = forceStrings || lastSentLanguage != model.settings.language
-        let state = model.snapshot(includeStrings: includeStrings)
-        lastSentLanguage = model.settings.language
+        let state = model.snapshot(includeStrings: forceStrings)
         send(SnapshotEnvelope(state: state))
     }
 
@@ -227,7 +261,7 @@ final class Host {
             try writeOutput(bytes)
         } catch {
             if !(message is ProtocolErrorEnvelope) {
-                send(ProtocolErrorEnvelope(error: "Could not encode host message."))
+                send(ProtocolErrorEnvelope(error: "无法编码后台消息。"))
             }
         }
     }

@@ -4,12 +4,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.2.8</Version>
+    <Version>0.2.9</Version>
     <Authors>MineAurora2; Zhao Liu</Authors>
-    <Product>CodexAccountHub</Product>
-    <Title>CodexAccountHub</Title>
-    <AssemblyTitle>CodexAccountHub</AssemblyTitle>
-    <Description>CodexAccountHub multi-account manager for Windows</Description>
+    <Product>Codex账号切换器</Product>
+    <Title>Codex账号切换器</Title>
+    <AssemblyTitle>Codex账号切换器</AssemblyTitle>
+    <Description>Codex账号切换器 Windows 多账号管理工具</Description>
     <Copyright>Copyright (c) 2026 liuzhao1225</Copyright>
     <RepositoryUrl>https://github.com/MineAurora2/CodexAccountHub</RepositoryUrl>
   </PropertyGroup>

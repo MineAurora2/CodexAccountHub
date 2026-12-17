@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 namespace CodexAccountSwitcher.Core;
 
 /// Thin stdio transport to the Windows Swift backend.
-public sealed class CoreClient : IAccountClient, IAsyncDisposable
+public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
 {
     private static readonly JsonSerializerOptions CommandJsonOptions = new()
     {
@@ -25,11 +25,12 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
         [property: JsonPropertyName("value")] bool? Value = null,
         [property: JsonPropertyName("language")] string? Language = null,
         [property: JsonPropertyName("error")] string? Error = null,
-        [property: JsonPropertyName("organization")] OrganizationChange? Organization = null);
+        [property: JsonPropertyName("organization")] OrganizationChange? Organization = null,
+        int? OperationID = null, string? ExpectedEmail = null);
     private readonly Process process;
     private readonly SynchronizationContext context;
     private readonly SemaphoreSlim writeLock = new(1);
-    private readonly ConcurrentDictionary<int, TaskCompletionSource> pending = new();
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> pending = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly Task reader;
     private readonly Task stderr;
@@ -55,7 +56,7 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
         if (activeHome != null) start.Environment["CODEX_HOME"] = activeHome;
         start.Environment["PATH"] = Path.GetDirectoryName(hostPath) + ";" + Environment.GetEnvironmentVariable("PATH");
         NetworkProxy.Current.ApplyEnvironment(start);
-        process = Process.Start(start) ?? throw new IOException("The shared account core could not start.");
+        process = Process.Start(start) ?? throw new IOException("账号后台无法启动。");
         stderr = Task.Run(async () => {
             var buffer = new char[2048];
             while (await process.StandardError.ReadAsync(buffer.AsMemory(), lifetime.Token) > 0) { }
@@ -77,14 +78,14 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
     public Task SetLowUsageThresholdAsync(int? threshold)
         => SendAsync(id => new HostCommand(id, "lowUsageThreshold", LowUsageThreshold: threshold));
 
-    private async Task SendAsync(Func<int, HostCommand> buildCommand)
+    private async Task<JsonElement> SendAsync(Func<int, HostCommand> buildCommand)
     {
         var id = Interlocked.Increment(ref nextID);
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         pending[id] = completion;
         try {
             await WriteAsync(buildCommand(id));
-            await completion.Task.WaitAsync(lifetime.Token);
+            return await completion.Task.WaitAsync(lifetime.Token);
         } finally { pending.TryRemove(id, out _); }
     }
 
@@ -93,7 +94,7 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
         await writeLock.WaitAsync(lifetime.Token);
         try {
             if (Volatile.Read(ref disposing) != 0 || process.HasExited)
-                throw new IOException("The shared account core stopped.");
+                throw new IOException("账号后台已停止。");
             await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message, CommandJsonOptions).AsMemory(), lifetime.Token);
             await process.StandardInput.FlushAsync(lifetime.Token);
         } finally { writeLock.Release(); }
@@ -101,7 +102,7 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
 
     private async Task ReadAsync()
     {
-        Exception failure = new IOException("The shared account core stopped.");
+        Exception failure = new IOException("账号后台已停止。");
         try {
             while (await process.StandardOutput.ReadLineAsync(lifetime.Token) is { } line) {
                 using var document = JsonDocument.Parse(line);
@@ -109,7 +110,7 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
                 switch (message.GetProperty("kind").GetString()) {
                     case "snapshot":
                         var state = message.GetProperty("state").Deserialize<AccountSnapshot>(AccountSnapshot.JsonOptions)
-                            ?? throw new IOException("Invalid account state.");
+                            ?? throw new IOException("账号状态无效。");
                         context.Post(_ => {
                             if (state.Strings == null || state.Strings.Count == 0)
                                 state = state with { Strings = State.Strings };
@@ -118,20 +119,21 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
                         }, null);
                         break;
                     case "lowUsage":
-                        var title = message.GetProperty("title").GetString() ?? throw new IOException("Missing notification title.");
-                        var text = message.GetProperty("message").GetString() ?? throw new IOException("Missing notification message.");
+                        var title = message.GetProperty("title").GetString() ?? throw new IOException("缺少通知标题。");
+                        var text = message.GetProperty("message").GetString() ?? throw new IOException("缺少通知内容。");
                         context.Post(_ => LowUsage?.Invoke(title, text), null);
                         break;
                     case "completed":
                         if (pending.TryRemove(message.GetProperty("id").GetInt32(), out var completion)) {
-                            if (message.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String) completion.TrySetException(new IOException(error.GetString()));
-                            else completion.TrySetResult();
+                            if (message.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String) completion.TrySetException(message.TryGetProperty("errorCode", out var code) && code.ValueKind == JsonValueKind.String
+                                ? new LoginFailure(code.GetString()!) : new IOException(error.GetString()));
+                            else completion.TrySetResult(message.Clone());
                         }
                         break;
                     case "platform":
                         _ = HandlePlatformAsync(message.Clone());
                         break;
-                    case "protocolError": throw new IOException("The shared core protocol failed.");
+                    case "protocolError": throw new IOException("账号后台通信失败。");
                 }
             }
         } catch (Exception ex) { failure = ex; }
@@ -150,8 +152,12 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
             switch (message.GetProperty("method").GetString()) {
                 case "openBrowser":
                     var url = new Uri(message.GetProperty("url").GetString()!);
-                    if (!IsSafeSignInURL(url)) throw new IOException("Invalid sign-in address.");
-                    NetworkProxy.OpenBrowser(url, dataPath);
+                    if (!IsSafeSignInURL(url)) throw new IOException("登录地址无效。");
+                    if (message.TryGetProperty("operationID", out var operation) && operation.ValueKind == JsonValueKind.Number) {
+                        if (activeLogin is not { } active || active.ID != operation.GetInt32())
+                            throw new IOException("登录任务已失效。");
+                        active.URL.TrySetResult(url);
+                    } else NetworkProxy.OpenBrowser(url, dataPath);
                     break;
                 case "closeDesktop":
                     // Reject an unavailable proxy before stopping Desktop or changing credentials.
@@ -161,7 +167,7 @@ public sealed class CoreClient : IAccountClient, IAsyncDisposable
                 case "reopenDesktop":
                     await desktop.OpenAsync(lifetime.Token);
                     break;
-                default: throw new IOException("Unknown platform operation.");
+                default: throw new IOException("未知的系统操作。");
             }
         } catch (Exception ex) { error = ex.Message; }
         try { await WriteAsync(new HostCommand(message.GetProperty("id").GetInt32(), "platformReply", Error: error)); }

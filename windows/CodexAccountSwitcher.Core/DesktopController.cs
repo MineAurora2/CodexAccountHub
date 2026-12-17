@@ -34,7 +34,7 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
             RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
         info.ArgumentList.Add("-NoProfile"); info.ArgumentList.Add("-NonInteractive");
         info.ArgumentList.Add("-Command"); info.ArgumentList.Add(script);
-        using var process = Process.Start(info) ?? throw new IOException("Could not inspect the Codex Desktop installation.");
+        using var process = Process.Start(info) ?? throw new IOException("无法读取 Codex 客户端安装信息。");
         var output = process.StandardOutput.ReadToEndAsync(ct);
         var errors = process.StandardError.ReadToEndAsync(ct);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -42,7 +42,7 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
         try { await process.WaitForExitAsync(timeout.Token); }
         catch { if (!process.HasExited) process.Kill(entireProcessTree: true); throw; }
         var json = await output; await errors;
-        if (process.ExitCode != 0) throw new IOException("Could not inspect the Codex Desktop installation.");
+        if (process.ExitCode != 0) throw new IOException("无法读取 Codex 客户端安装信息。");
         if (!string.IsNullOrWhiteSpace(json))
         {
             using var document = JsonDocument.Parse(json);
@@ -55,7 +55,7 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
             var path = Path.Combine(local, relative);
             if (File.Exists(path)) return new(path);
         }
-        throw new FileNotFoundException("Codex Desktop was not found. Install Codex Desktop before switching.");
+        throw new FileNotFoundException("未找到 Codex 客户端，请先安装后再切换账号。");
     }
 
     private static List<Process> FindDesktopProcesses(DesktopInstallation installation)
@@ -73,7 +73,7 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
             {
                 process.Dispose();
                 foreach (var match in result) match.Dispose();
-                throw new IOException("Could not inspect a matching Desktop process. Close Codex Desktop manually before switching.");
+                throw new IOException("无法检查匹配的 Codex 客户端进程，请先手动退出客户端再切换账号。");
             }
             catch (InvalidOperationException) { }
             process.Dispose();
@@ -162,7 +162,7 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new TimeoutException($"Codex Desktop or its child processes did not exit within {exitTimeout.TotalSeconds:g} seconds. Close them manually before switching; the account was not changed.");
+                throw new TimeoutException($"Codex 客户端或其子进程未在 {exitTimeout.TotalSeconds:g} 秒内退出。请手动关闭后再切换，账号未更改。");
             }
             var pollMs = 25;
             while (true)
@@ -170,35 +170,36 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
                 cancellationToken.ThrowIfCancellationRequested();
                 if (CountRunningProcesses(installation) == 0 && processes.All(process => process.HasExited)) return;
                 if (stopwatch.Elapsed > exitTimeout)
-                    throw new TimeoutException($"Codex Desktop or its child processes did not exit within {exitTimeout.TotalSeconds:g} seconds. Close them manually before switching; the account was not changed.");
+                    throw new TimeoutException($"Codex 客户端或其子进程未在 {exitTimeout.TotalSeconds:g} 秒内退出。请手动关闭后再切换，账号未更改。");
                 await Task.Delay(pollMs, cancellationToken);
                 if (pollMs < 200) pollMs = Math.Min(200, pollMs * 2);
             }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or AggregateException)
         {
-            throw new IOException("Could not terminate Codex Desktop and its child processes. Close them manually before switching; the account was not changed.", ex);
+            throw new IOException("无法结束 Codex 客户端及其子进程。请手动关闭后再切换，账号未更改。", ex);
         }
         finally { foreach (var process in processes) process.Dispose(); }
     }
 
-    public async Task OpenAsync(CancellationToken cancellationToken)
+    public Task OpenAsync(CancellationToken cancellationToken) => OpenAsync(cancellationToken, normalLaunch: false);
+
+    public Task OpenNormallyAsync(CancellationToken cancellationToken) => OpenAsync(cancellationToken, normalLaunch: true);
+
+    private async Task OpenAsync(CancellationToken cancellationToken, bool normalLaunch)
     {
         cancellationToken.ThrowIfCancellationRequested();
         DesktopInstallation installation;
         try { installation = await discover(cancellationToken); }
         catch (FileNotFoundException) when (allowMissingInstallation) { return; }
-        if (NetworkProxy.Current.Enabled && CountRunningProcesses(installation) > 0)
+        var useProxy = !normalLaunch && NetworkProxy.Current.Enabled;
+        if (useProxy && CountRunningProcesses(installation) > 0)
             throw new IOException("Codex 已在运行。请先退出客户端，再通过代理启动，以便代理参数生效。");
-        await NetworkProxy.Current.CheckListenerAsync(cancellationToken);
-        var info = NetworkProxy.Current.Enabled
+        if (useProxy) await NetworkProxy.Current.CheckListenerAsync(cancellationToken);
+        var info = useProxy
             ? CreateProxyStartInfo(installation)
-            : installation.AppUserModelId == null
-            ? new ProcessStartInfo(installation.Executable) { UseShellExecute = true }
-            : new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
-                { UseShellExecute = false, CreateNoWindow = true };
-        if (!NetworkProxy.Current.Enabled && installation.AppUserModelId != null) info.ArgumentList.Add("shell:AppsFolder\\" + installation.AppUserModelId);
-        using var launched = Process.Start(info) ?? throw new IOException("Codex Desktop could not be opened; the selected account remains active.");
+            : CreateNormalStartInfo(installation);
+        using var launched = Process.Start(info) ?? throw new IOException("无法打开 Codex 客户端，所选账号仍然生效。");
         var stopwatch = Stopwatch.StartNew();
         var pollMs = 25;
         while (stopwatch.Elapsed < TimeSpan.FromSeconds(15))
@@ -208,7 +209,17 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
             await Task.Delay(pollMs, cancellationToken);
             if (pollMs < 250) pollMs = Math.Min(250, pollMs * 2);
         }
-        throw new IOException("Codex Desktop did not start within 15 seconds. Open it manually; the selected account remains active.");
+        throw new IOException("Codex 客户端未在 15 秒内启动。请手动打开，所选账号仍然生效。");
+    }
+
+    internal static ProcessStartInfo CreateNormalStartInfo(DesktopInstallation installation)
+    {
+        var info = installation.AppUserModelId == null
+            ? new ProcessStartInfo(installation.Executable) { UseShellExecute = true }
+            : new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+                { UseShellExecute = false, CreateNoWindow = true };
+        if (installation.AppUserModelId != null) info.ArgumentList.Add("shell:AppsFolder\\" + installation.AppUserModelId);
+        return info;
     }
 
     internal static ProcessStartInfo CreateProxyStartInfo(DesktopInstallation installation)

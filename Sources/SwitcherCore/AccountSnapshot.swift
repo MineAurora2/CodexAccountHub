@@ -51,7 +51,7 @@ extension AccountController {
             isAddingAccount: isAddingAccount,
             activeIdentityConfirmed: activeIdentityConfirmed,
             error: visibleError.map { $0.messageKey.map(text) ?? $0.message },
-            strings: includeStrings ? L10n.allStrings(language: settings.language) : nil
+            strings: includeStrings ? L10n.allStrings() : nil
         )
     }
 }

@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Automation;
+using CodexAccountSwitcher.Core;
+
+namespace CodexAccountSwitcher;
+
+internal sealed class BatchLoginWindow : Window
+{
+    private readonly IAccountClient accounts;
+    private readonly IAutomatedAccountClient automation;
+    private readonly Action<bool> busyChanged;
+    private readonly TextBox input = new() { AcceptsReturn = true, Height = 130, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsUndoEnabled = false };
+    private readonly ObservableCollection<string> results = [];
+    private readonly TextBlock status = new() { Text = "每行：账号----密码----2FA密钥", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 10) };
+    private readonly Button parse = new() { Content = "解析预览", Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Button start = new() { Content = "开始登录", IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Button resume = new() { Content = "继续检查", IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Button skip = new() { Content = "跳过当前账号", IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Button cancel = new() { Content = "取消全部", IsEnabled = false };
+    private IReadOnlyList<LoginImportRow> rows = [];
+    private CancellationTokenSource? batch;
+    private CancellationTokenSource? current;
+    private TaskCompletionSource? paused;
+    private bool closeRequested;
+    private bool skipped;
+
+    internal BatchLoginWindow(IAccountClient accounts, IAutomatedAccountClient automation, Action<bool> busyChanged)
+    {
+        this.accounts = accounts; this.automation = automation; this.busyChanged = busyChanged;
+        Title = "批量自动登录"; Width = 720; Height = 540; MinWidth = 620; MinHeight = 400;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        SetResourceReference(BackgroundProperty, "Surface");
+        var body = new DockPanel { Margin = new Thickness(20) };
+        var top = new StackPanel();
+        top.Children.Add(new TextBlock { Text = "粘贴账号列表（解析后清空输入，预览隐藏密码和密钥）", Margin = new Thickness(0, 0, 0, 8) });
+        AutomationProperties.SetName(input, "批量登录账号列表");
+        top.Children.Add(input); top.Children.Add(status);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+        foreach (var button in new[] { parse, start, resume, skip, cancel }) { button.Padding = new Thickness(8, 6, 8, 6); buttons.Children.Add(button); }
+        top.Children.Add(buttons); DockPanel.SetDock(top, Dock.Top); body.Children.Add(top);
+        var hint = new TextBlock { Text = "成功后明文保存密码及 2FA 密钥到本机账号目录。遇到人工验证时请操作登录浏览器；总时限为每账号 10 分钟。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
+        DockPanel.SetDock(hint, Dock.Bottom); body.Children.Add(hint);
+        var list = new ListBox { ItemsSource = results };
+        AutomationProperties.SetName(list, "批量登录结果"); body.Children.Add(list); Content = body;
+        parse.Click += (_, _) => Parse();
+        input.TextChanged += (_, _) => { if (batch == null) start.IsEnabled = false; };
+        start.Click += async (_, _) => await RunAsync();
+        resume.Click += (_, _) => { paused?.TrySetResult(); automation.ContinueAutomated(); };
+        skip.Click += (_, _) => { skipped = true; current?.Cancel(); };
+        cancel.Click += (_, _) => batch?.Cancel();
+        Closing += (_, e) => { if (batch != null) { closeRequested = true; batch.Cancel(); e.Cancel = true; status.Text = "正在取消并清理登录任务…"; } };
+        Closed += (_, _) => { input.Clear(); rows = []; results.Clear(); };
+    }
+
+    private void Parse()
+    {
+        rows = LoginImport.Parse(input.Text, accounts.State.Accounts.Select(row => row.Profile.Email).OfType<string>());
+        input.Clear();
+        results.Clear();
+        foreach (var row in rows) results.Add($"第 {row.Line} 行  {row.Email}  —  {row.Status}");
+        var valid = rows.Count(row => row.Credential != null);
+        status.Text = $"共 {rows.Count} 行，可登录 {valid} 个；密码和密钥已隐藏。";
+        start.IsEnabled = valid > 0;
+    }
+
+    private async Task RunAsync()
+    {
+        if (batch != null) return;
+        batch = new CancellationTokenSource();
+        var ct = batch.Token;
+        var acquired = false;
+        var stopped = false;
+        busyChanged(true);
+        input.IsEnabled = parse.IsEnabled = start.IsEnabled = false;
+        cancel.IsEnabled = resume.IsEnabled = true;
+        try {
+            await automation.BeginBatchAsync(); acquired = true;
+            for (var index = 0; index < rows.Count; index++) {
+                ct.ThrowIfCancellationRequested();
+                var row = rows[index];
+                if (row.Credential is not { } credential) continue;
+                var position = index;
+                void Update(string message) {
+                    if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(() => Update(message))); return; }
+                    results[position] = $"第 {row.Line} 行  {row.Email}  —  {message}";
+                    status.Text = $"正在处理 {position + 1}/{rows.Count}：{row.Email} · {message}";
+                }
+                using var accountCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                current = accountCancellation; skipped = false; skip.IsEnabled = true;
+                try {
+                    Update("正在启动登录");
+                    var result = await automation.AddAutomatedAsync(credential, Update, accountCancellation.Token);
+                    Update(result.LoginSaved ? "登录成功，登录资料已保存" : "账号已添加，登录资料保存失败");
+                    if (result.CleanupFailed) {
+                        skip.IsEnabled = false;
+                        stopped = true;
+                        Update((result.LoginSaved ? "账号已添加，登录资料已保存" : "账号已添加，登录资料保存失败") + "；浏览器资料清理失败，队列已停止");
+                        status.Text = "账号已添加，但浏览器资料清理失败。队列已停止，请关闭登录浏览器后重试。";
+                        break;
+                    }
+                } catch (OperationCanceledException) { Update(skipped && !ct.IsCancellationRequested ? "已跳过" : "已取消"); }
+                catch (LoginFailure ex) {
+                    Update(ex.Message);
+                    if (ex.Code == "cleanup") { stopped = true; break; }
+                    if (ex.Code is "network" or "rateLimited" or "browserMissing" or "browserStart") {
+                        skip.IsEnabled = false;
+                        paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        status.Text = ex.Message + "；处理后点击“继续检查”继续下一账号。";
+                        await paused.Task.WaitAsync(ct); paused = null;
+                    }
+                } catch (Exception) {
+                    stopped = true;
+                    Update("后台通信或任务失败，已停止队列");
+                    break;
+                } finally {
+                    current = null; skip.IsEnabled = false;
+                    // Drop secrets as soon as each row completes.
+                    if (rows is LoginImportRow[] mutable) mutable[index] = row with { Credential = null };
+                }
+            }
+            if (!stopped) status.Text = ct.IsCancellationRequested ? "批量登录已取消，已完成的账号保留。" : "批量登录已结束，请查看逐条结果。";
+        } catch (OperationCanceledException) { status.Text = "批量登录已取消，已完成的账号保留。"; }
+        catch (Exception) { status.Text = "无法执行批量登录，请检查是否有其他账号操作正在进行。"; }
+        finally {
+            if (acquired) {
+                try { await automation.EndBatchAsync(); }
+                catch (Exception) { status.Text = "登录任务清理失败，请重启软件后再操作账号。"; }
+            }
+            batch.Dispose(); batch = null; current = null; paused = null; rows = [];
+            cancel.IsEnabled = resume.IsEnabled = skip.IsEnabled = false;
+            input.IsEnabled = parse.IsEnabled = true;
+            busyChanged(false);
+            if (closeRequested) Close();
+        }
+    }
+}

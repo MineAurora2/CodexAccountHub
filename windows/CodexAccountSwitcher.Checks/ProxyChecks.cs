@@ -27,6 +27,21 @@ internal static class ProxyChecks
             CheckSupport.Require(!start.UseShellExecute && start.FileName.EndsWith("ChatGPT.exe"), "Store apps must launch directly to preserve proxy arguments.");
             CheckSupport.Require(start.ArgumentList.Contains("--proxy-server=http://127.0.0.1:7890") && start.ArgumentList.Contains("--disable-quic"), "Desktop must receive proxy and QUIC flags.");
             CheckSupport.Require(start.Environment["HTTPS_PROXY"] == policy.Address && start.Environment["NO_PROXY"] == NetworkProxy.LoopbackBypass, "Desktop and CLI children must inherit the proxy without external bypasses.");
+            foreach (var installation in new[] {
+                new DesktopInstallation(@"C:\Codex\Codex.exe"),
+                new DesktopInstallation(@"C:\Store\ChatGPT.exe", "OpenAI.Codex!App")
+            }) {
+                var normal = DesktopController.CreateNormalStartInfo(installation);
+                CheckSupport.Require(!normal.ArgumentList.Any(arg => arg.StartsWith("--proxy") || arg == "--no-proxy-server"),
+                    "Normal launch must leave system proxy policy alone.");
+                foreach (var key in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY" })
+                    CheckSupport.Require((normal.Environment.TryGetValue(key, out var value) ? value : null) == Environment.GetEnvironmentVariable(key),
+                        "Normal launch must not inject proxy environment: " + key);
+                CheckSupport.Require(installation.AppUserModelId == null
+                    ? normal.UseShellExecute && normal.FileName == installation.Executable
+                    : !normal.UseShellExecute && normal.ArgumentList.Single() == "shell:AppsFolder\\" + installation.AppUserModelId,
+                    "Normal launch must use the system Shell or Store app activation.");
+            }
             var disabled = new ProcessStartInfo("fixture.exe");
             new NetworkProxy(Enabled: false).ApplyChromiumArguments(disabled);
             CheckSupport.Require(disabled.ArgumentList.Count == 0, "Disabled proxy must not add Chromium proxy flags.");

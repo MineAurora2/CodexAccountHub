@@ -6,14 +6,22 @@ import Testing
 @MainActor
 struct BackgroundPollingAndSettingsTests {
     @Test func defaultPreferencesUseChineseAndShowFiveHourUsage() throws {
-        #expect(AppSettings.default.language == .simplifiedChinese)
+        #expect(L10n.string("manage") == "管理账号")
         #expect(AppSettings.default.showsFiveHourUsage)
         let missing = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
         #expect(missing == .default)
-        let saved = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"language":"english","showsFiveHourUsage":false}"#.utf8))
-        #expect(saved.language == .english)
-        #expect(!saved.showsFiveHourUsage)
-        #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(saved)) == saved)
+        for language in ["system", "english", "italian", "simplifiedChinese"] {
+            let json = """
+            {"language":"\(language)","showsFiveHourUsage":false,"showsMenuBarPercentage":false,"statusBarUsageWindow":"weekly","autoResetEnabled":true,"popoverAccountRows":8,"lowUsageThreshold":25}
+            """
+            let saved = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+            #expect(!saved.showsFiveHourUsage && !saved.showsMenuBarPercentage)
+            #expect(saved.statusBarUsageWindow == .weekly && saved.autoResetEnabled)
+            #expect(saved.popoverAccountRows == .eight && saved.lowUsageThreshold == 25)
+            let encoded = try JSONEncoder().encode(saved)
+            #expect(try JSONDecoder().decode(AppSettings.self, from: encoded) == saved)
+            #expect(try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])["language"] == nil)
+        }
     }
 
     @Test func slowUsageReadAcrossPollTicksContinuesPollingWithoutOverlap() async throws {
@@ -124,7 +132,6 @@ struct BackgroundPollingAndSettingsTests {
         await fixture.model.start()
 
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { await fixture.model.setLanguage(.italian) }
             group.addTask { await fixture.model.setShowsMenuBarPercentage(false) }
             group.addTask { await fixture.model.setShowsFiveHourUsage(true) }
             group.addTask { await fixture.model.setStatusBarUsageWindow(.weekly) }
@@ -135,7 +142,6 @@ struct BackgroundPollingAndSettingsTests {
 
         let reloaded = AccountStore(baseURL: fixture.storeURL, activeHomeURL: fixture.active)
         let persisted = try await reloaded.loadSettings()
-        #expect(persisted.language == .italian)
         #expect(persisted.showsMenuBarPercentage == false)
         #expect(persisted.showsFiveHourUsage == true)
         #expect(persisted.statusBarUsageWindow == .weekly)
@@ -148,12 +154,12 @@ struct BackgroundPollingAndSettingsTests {
         let settingsURL = fixture.storeURL.appendingPathComponent("settings.json")
         try FileManager.default.removeItem(at: settingsURL)
         try FileManager.default.createDirectory(at: settingsURL, withIntermediateDirectories: false)
-        await fixture.model.setLanguage(.english)
+        await fixture.model.setShowsFiveHourUsage(false)
         #expect(fixture.model.visibleError != nil)
         #expect(fixture.model.snapshot(includeStrings: false).error != nil)
     }
 
-    @Test func hostInitializeSendsSingleSnapshotInSavedLanguageAndDeduplicatesStrings() async throws {
+    @Test func hostInitializeSendsChineseSnapshotAndDeduplicatesStrings() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("switcher-host-test-\(UUID())")
         let dataURL = root.appendingPathComponent("data")
@@ -161,8 +167,9 @@ struct BackgroundPollingAndSettingsTests {
         try FileManager.default.createDirectory(at: activeURL, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        _ = try await AccountStore(baseURL: dataURL, activeHomeURL: activeURL)
-            .updateSettings { $0.language = .simplifiedChinese }
+        try FileManager.default.createDirectory(at: dataURL, withIntermediateDirectories: true)
+        try Data(#"{"language":"italian","showsFiveHourUsage":false}"#.utf8)
+            .write(to: dataURL.appendingPathComponent("settings.json"))
 
         let collector = HostLineCollector()
         let host = Host(
@@ -179,7 +186,7 @@ struct BackgroundPollingAndSettingsTests {
         let initEnvelopes = try collector.drain()
         let initSnapshots = initEnvelopes.filter { $0.kind == "snapshot" }
         #expect(initSnapshots.count == 1)
-        #expect(initSnapshots[0].state?.settings.language == "simplifiedChinese")
+        #expect(initSnapshots[0].state?.settings.language == nil)
         #expect(initSnapshots[0].state?.strings?["manage"] == "管理账号")
         #expect(initEnvelopes.contains { $0.kind == "completed" && $0.id == 1 && $0.error == nil })
 
@@ -195,12 +202,14 @@ struct BackgroundPollingAndSettingsTests {
         await host.waitForIdle()
         let languageEnvelopes = try collector.drain()
         let languageSnapshots = languageEnvelopes.filter { $0.kind == "snapshot" }
-        #expect(languageSnapshots.count == 1)
-        #expect(languageSnapshots[0].state?.settings.language == "italian")
-        #expect(languageSnapshots[0].state?.strings?["manage"] == "Gestisci account")
-        let snapshotIndex = try #require(languageEnvelopes.firstIndex { $0.kind == "snapshot" })
-        let completedIndex = try #require(languageEnvelopes.firstIndex { $0.kind == "completed" && $0.id == 3 })
-        #expect(snapshotIndex < completedIndex)
+        #expect(languageSnapshots.allSatisfy { $0.state?.settings.language == nil && $0.state?.strings == nil })
+        #expect(languageEnvelopes.contains { $0.kind == "completed" && $0.id == 3 && $0.error != nil })
+
+        host.accept(#"{"id":4,"command":"statusBarUsageWindow","language":"weekly"}"#)
+        await host.waitForIdle()
+        let windowEnvelopes = try collector.drain()
+        #expect(windowEnvelopes.contains { $0.kind == "completed" && $0.id == 4 && $0.error == nil })
+        #expect(windowEnvelopes.contains { $0.state?.settings.statusBarUsageWindow == "weekly" })
     }
 
     @Test func hostCoalescesBurstStateChangesIntoSingleSnapshot() async throws {
@@ -488,7 +497,8 @@ private struct DecodedHostProfile: Decodable {
 }
 
 private struct DecodedHostSettings: Decodable {
-    let language: String
+    let language: String?
+    let statusBarUsageWindow: String
     let showsMenuBarPercentage: Bool
     let lowUsageThreshold: Int?
 }

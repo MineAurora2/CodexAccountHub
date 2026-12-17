@@ -2,6 +2,15 @@ using System.Security.AccessControl;
 using CodexAccountSwitcher.Checks;
 using CodexAccountSwitcher.Core;
 
+if (args.FirstOrDefault() == "batch-live" && args.Length == 2) {
+    return await LiveBatchLoginCheck.RunAsync(args[1]);
+}
+
+if (args.FirstOrDefault() == "batch-login") {
+    await BatchLoginChecks.RunAsync(args.Contains("--browser"));
+    return 0;
+}
+
 if (args.FirstOrDefault() == "totp") {
     TotpChecks.Run();
     return 0;
@@ -37,7 +46,7 @@ if (args.FirstOrDefault() == "desktop-close") {
         Console.Error.WriteLine("Pass the built ChatGPT.exe desktop fixture path to run the isolated close and update check.");
         return 1;
     }
-    return await DesktopCloseChecks.RunAsync(fixture, verifyInstalledPackage: true);
+    return await DesktopCloseChecks.RunAsync(fixture, verifyInstalledPackage: !args.Contains("--isolated"));
 }
 
 if (args.FirstOrDefault() == "host-exit") {
@@ -93,8 +102,20 @@ var data = Path.Combine(root, "data");
 var active = Path.Combine(root, "active");
 Directory.CreateDirectory(active);
 try {
+    SecureFiles.CreatePrivateDirectory(data);
+    await File.WriteAllTextAsync(Path.Combine(data, "settings.json"), """{"language":"english","showsFiveHourUsage":false,"statusBarUsageWindow":"fiveHour"}""");
     await using (var client = new CoreClient(Path.GetFullPath(host), data, active)) {
         await client.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await client.BeginBatchAsync();
+        try {
+            try { await client.CommandAsync("register"); throw new Exception("Batch lock must reject registration."); }
+            catch (IOException) { }
+            using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+            try {
+                await client.AddAutomatedAsync(new LoginCredential("fixture@example.test", "fixture-only", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), _ => { }, cancelled.Token).WaitAsync(TimeSpan.FromSeconds(3));
+                throw new Exception("Pre-cancelled login must stop before contacting the CLI.");
+            } catch (OperationCanceledException) { }
+        } finally { await client.EndBatchAsync(); }
         await CheckSupport.UntilAsync(() => client.State.Strings?.ContainsKey("manage") == true, timeoutSeconds: 5);
         CheckSupport.Require(client.State.Tags?.Length == 10, "Host must provide ten built-in tags.");
         await client.OrganizeAsync(new("create", "group", Name: " Work "));
@@ -108,7 +129,8 @@ try {
         catch (IOException) { }
         CheckSupport.Require(client.State.Accounts.Length == 0, "Isolated startup should have no accounts.");
         CheckSupport.Require(client.State.Settings.StatusBarUsageWindow == "fiveHour", "Five-hour usage should be the default tray window.");
-        await client.CommandAsync("language", language: "simplifiedChinese");
+        CheckSupport.Require(client.State.Text("manage") == "管理账号" && !client.State.Settings.ShowsFiveHourUsage,
+            "Legacy English preferences must use Chinese and retain the saved usage choice.");
         await client.CommandAsync("fiveHour", value: true);
         await client.CommandAsync("percentage", value: false);
         await client.CommandAsync("statusBarUsageWindow", language: "weekly");
@@ -116,6 +138,8 @@ try {
             && client.State.Settings.StatusBarUsageWindow == "weekly", timeoutSeconds: 5);
         CheckSupport.Require(client.State.Text("manage") == "管理账号", "The native UI must receive shared localization.");
         CheckSupport.Require(File.Exists(Path.Combine(data, "settings.json")), "Settings should be saved by Swift.");
+        using var savedSettings = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(data, "settings.json")));
+        CheckSupport.Require(!savedSettings.RootElement.TryGetProperty("language", out _), "Saving migrated settings must remove the obsolete language field.");
         CheckSupport.Require(!File.Exists(Path.Combine(active, "auth.json")), "Settings must not create active credentials.");
         var acl = new FileInfo(Path.Combine(data, "settings.json")).GetAccessControl();
         CheckSupport.Require(acl.AreAccessRulesProtected, "Shared-core settings must have a private Windows ACL.");
@@ -124,7 +148,7 @@ try {
     }
     await using (var second = new CoreClient(Path.GetFullPath(host), data, active)) {
         await second.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(30));
-        await CheckSupport.UntilAsync(() => second.State.Settings.Language == "simplifiedChinese", timeoutSeconds: 5);
+        CheckSupport.Require(second.State.Text("manage") == "管理账号", "Restart must keep Chinese copy.");
         await CheckSupport.UntilAsync(() => second.State.Groups?.FirstOrDefault()?.Name == "Studio", timeoutSeconds: 5);
         CheckSupport.Require(second.State.Tags?.Length == 11, "Categories must survive a host restart.");
         CheckSupport.Require(second.State.Settings.ShowsFiveHourUsage, "Settings must survive a host restart.");

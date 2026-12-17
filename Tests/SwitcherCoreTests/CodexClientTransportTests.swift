@@ -426,10 +426,10 @@ struct CodexClientTransportTests {
         #expect(!CodexClient.isSafeSignInURL(try #require(URL(string: "file:///etc/passwd"))))
         #expect(!CodexClient.isSafeSignInURL(try #require(URL(string: "javascript:alert(1)"))))
 
-        await #expect(throws: CodexClientError.loginFailed("Unsupported sign-in URL.")) {
+        await #expect(throws: CodexClientError.loginFailed("不支持此登录地址。")) {
             try await CodexClient.defaultOpenBrowser(try #require(URL(string: "http://example.com/login")))
         }
-        await #expect(throws: CodexClientError.loginFailed("Unsupported sign-in URL.")) {
+        await #expect(throws: CodexClientError.loginFailed("不支持此登录地址。")) {
             try await CodexClient.defaultOpenBrowser(try #require(URL(string: "https://")))
         }
     }

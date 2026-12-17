@@ -11,7 +11,7 @@ public static class HostRuntime
         if (Environment.GetEnvironmentVariable("CODEX_SWITCHER_HOST_PATH") is { Length: > 0 } development)
             return Path.GetFullPath(development);
         using var resource = application.GetManifestResourceStream("SwitcherRuntime.zip")
-            ?? throw new FileNotFoundException("The shared Swift runtime is missing. Build with scripts/package-windows.ps1.");
+            ?? throw new FileNotFoundException("缺少 Swift 后台运行时，请使用 scripts/package-windows.ps1 打包。");
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Codex Account Switcher Runtime");
         if (resource.CanSeek) {
             resource.Position = 0;
@@ -34,7 +34,7 @@ public static class HostRuntime
         using var archive = new ZipArchive(payload, ZipArchiveMode.Read);
         foreach (var entry in archive.Entries) {
             if (entry.FullName != entry.Name || entry.Name is "." or ".." || string.IsNullOrEmpty(entry.Name))
-                throw new IOException("Invalid runtime archive entry.");
+                throw new IOException("运行时压缩包条目无效。");
             var file = Path.Combine(destination, entry.Name);
             SecureFiles.RejectLinks(file);
             if (MatchesExtractedFile(file, entry)) continue;
@@ -42,7 +42,7 @@ public static class HostRuntime
             using (var input = entry.Open()) input.CopyTo(bytes);
             SecureFiles.AtomicWrite(file, bytes.ToArray());
         }
-        if (!File.Exists(host)) throw new IOException("The runtime archive has no Swift host.");
+        if (!File.Exists(host)) throw new IOException("运行时压缩包缺少 Swift 后台。");
         CleanupStaleRuntimes(root, digest);
         return host;
     }

@@ -139,19 +139,16 @@ struct AccountControllerTests {
         #expect(try await fixture.store.loadUsageCache().entries.first?.usage.remainingPercent == 72)
     }
 
-    @Test func italianFollowsSystemLanguageAndPersistsWhenSelected() async throws {
-        #expect(L10n.systemLanguage(for: "it-IT") == .italian)
-        #expect(L10n.systemLanguage(for: "IT_it") == .italian)
-        #expect(L10n.systemLanguage(for: "zh-Hans-CN") == .simplifiedChinese)
-        #expect(L10n.systemLanguage(for: "fr-FR") == .english)
+    @Test func allProductCopyUsesChinese() async throws {
         let fixture = try ControllerFixture()
         defer { fixture.clean() }
         await fixture.model.start()
-        await fixture.model.setLanguage(.italian)
-        #expect(fixture.model.text("manage") == "Gestisci account")
-        #expect(fixture.model.snapshot(includeStrings: true).strings?["subscription_live_free"] == "Piano gratuito")
-        let reopened = AccountStore(baseURL: fixture.root.appendingPathComponent("store"), activeHomeURL: fixture.active)
-        #expect(try await reopened.loadSettings().language == .italian)
+        #expect(fixture.model.text("manage") == "管理账号")
+        #expect(fixture.model.snapshot(includeStrings: true).strings?["subscription_live_free"] == "免费方案")
+        #expect(L10n.string("organization_manage_categories") == "标签与分组管理")
+        for key in ["language", "system_default", "english", "italian", "simplified_chinese"] {
+            #expect(L10n.allStrings()[key] == nil)
+        }
     }
 
     @Test func lowUsageRemindsOnlyAcrossTheThresholdInTheSelectedWindow() async throws {
@@ -160,7 +157,6 @@ struct AccountControllerTests {
         try fixture.writeActiveCredential()
         await fixture.model.start()
         #expect(fixture.model.settings.lowUsageThreshold == nil)
-        await fixture.model.setLanguage(.english)
 
         do {
             try await fixture.model.setLowUsageThreshold(0)
@@ -243,7 +239,6 @@ struct AccountControllerTests {
         defer { fixture.clean() }
         try fixture.writeActiveCredential()
         await fixture.model.start()
-        await fixture.model.setLanguage(.english)
         try await fixture.model.setLowUsageThreshold(10)
 
         var alerts: [String] = []
@@ -268,7 +263,7 @@ struct AccountControllerTests {
         #expect(fixture.model.snapshot(includeStrings: false).activeUsageWindow == .weekly)
         #expect(alerts.count == 1)
         #expect(alerts.first?.contains("8%") == true)
-        #expect(alerts.first?.contains("7d") == true)
+        #expect(alerts.first?.contains("7 天") == true)
 
         // Staying below the threshold must not re-alert.
         await fixture.client.setQuota(weekly: 6, fiveHour: nil)
@@ -379,7 +374,7 @@ struct AccountControllerTests {
         #expect(events.contains { $0.event == "reset_result" && $0.outcome == .reset })
         #expect(events.last?.event == "reset_verification_failed")
         #expect(events.last?.usage?.resetCreditsRemaining == 1)
-        #expect(fixture.model.visibleError?.message.contains("did not confirm") == true)
+        #expect(fixture.model.visibleError?.message.contains("未确认") == true)
         #expect(!events.contains { $0.event == "reset_verified" })
         fixture.model.refreshWeeklyUsage()
         await fixture.model.waitForWeeklyUsageRefresh()

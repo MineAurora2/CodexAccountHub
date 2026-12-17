@@ -99,38 +99,36 @@ public struct SubscriptionPresentation: Encodable, Equatable, Sendable {
 
     public func primaryText(
         at now: Date,
-        language: AppLanguage,
         formatDay: (Date) -> String
     ) -> String {
         let base: String
         switch primary {
         case .pending:
-            base = L10n.string("subscription_live_pending", language: language)
+            base = L10n.string("subscription_live_pending")
         case .free:
-            base = L10n.string("subscription_live_free", language: language)
+            base = L10n.string("subscription_live_free")
         case .inactive:
-            base = L10n.string("subscription_live_inactive", language: language)
+            base = L10n.string("subscription_live_inactive")
         case .active:
-            base = L10n.string("subscription_live_active", language: language)
+            base = L10n.string("subscription_live_active")
         case .activeUntil:
             if let activeUntil {
-                base = String(format: L10n.string("subscription_live_until", language: language), formatDay(activeUntil))
+                base = String(format: L10n.string("subscription_live_until"), formatDay(activeUntil))
             } else {
-                base = L10n.string("subscription_live_active", language: language)
+                base = L10n.string("subscription_live_active")
             }
         }
         return needsUpdate(at: now)
-            ? base + " · " + L10n.string("subscription_live_needs_update", language: language)
+            ? base + " · " + L10n.string("subscription_live_needs_update")
             : base
     }
 
     public func detailText(
         at now: Date,
-        language: AppLanguage,
         formatDay: (Date) -> String,
         formatTimestamp: (Date) -> String
     ) -> String {
-        func str(_ key: String) -> String { L10n.string(key, language: language) }
+        func str(_ key: String) -> String { L10n.string(key) }
         func fmt(_ key: String, _ values: CVarArg...) -> String {
             String(format: str(key), arguments: values)
         }

@@ -7,6 +7,7 @@
     <AssemblyName>CodexAccountHub-windows-x64</AssemblyName>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <SwiftRuntimeArchive Condition="'$(SwiftRuntimeArchive)' == ''">../artifacts/SwiftRuntime.zip</SwiftRuntimeArchive>
+    <PlaywrightRuntimeArchive Condition="'$(PlaywrightRuntimeArchive)' == ''">../artifacts/PlaywrightRuntime.zip</PlaywrightRuntimeArchive>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="CodexAccountSwitcher.UiChecks" />
@@ -20,5 +21,8 @@
   </ItemGroup>
   <ItemGroup Condition="Exists('$(SwiftRuntimeArchive)')">
     <EmbeddedResource Include="$(SwiftRuntimeArchive)" LogicalName="SwitcherRuntime.zip" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(PlaywrightRuntimeArchive)')">
+    <EmbeddedResource Include="$(PlaywrightRuntimeArchive)" LogicalName="PlaywrightRuntime.zip" />
   </ItemGroup>
 </Project>

@@ -2,7 +2,7 @@
 
 ## 职责
 
-- `SwitcherCore`：账号模型、设置、本地化、凭据与登记表、Codex 通信、订阅、重置自动化及切换流程。
+- `SwitcherCore`：账号模型、设置、中文文案、凭据与登记表、Codex 通信、订阅、重置自动化及切换流程。
 - `SwitcherHost`：将核心能力封装为标准输入输出上的逐行 JSON 消息。
 - `CoreClient`：启动后台、发送命令、接收快照并将系统操作交给 Windows 适配器。
 - `MainWindow`：WPF 界面、账号操作入口与代理设置。
@@ -13,9 +13,21 @@
 
 每条请求包含递增标识和命令。后台发送状态快照、完成或错误消息、低额度提醒，以及打开浏览器、关闭或重启客户端等系统请求。界面执行系统请求后返回对应结果。
 
-后台将一次逻辑操作中的状态变化合并为快照；本地化字典在初始化和切换语言时传输。账号凭据与令牌不通过界面协议传输。
+后台将一次逻辑操作中的状态变化合并为快照；中文文案字典仅在初始化时传输，后续快照复用。软件仅支持简体中文，不再提供 `language` 命令，设置快照和保存的设置中不再包含语言选项。旧设置中的语言字段在读取时忽略。账号凭据与令牌不通过界面协议传输。
 
-## 后台生命周期
+`statusBarUsageWindow` 命令仍使用请求中的 `language` 字段传递 `fiveHour` 或 `weekly`，此字段用于用量周期，不代表界面语言。
+
+## 批量自动登录协议
+
+Windows 通过 `beginBatch` / `endBatch` 持有批量任务锁。任务期间后台拒绝其他添加、登记、切换、移除及分类修改，允许状态与用量查询。
+
+`addAutomated` 请求包含 `expectedEmail`，请求本身的 `id` 也是该次登录的操作标识。该命令等待 OAuth、凭据写入、身份核验和账号登记完成后才回复；成功的 `completed` 包含 `accountID`。对应的 `openBrowser` 系统请求额外包含 `operationID`，Windows 只为匹配的任务打开独立自动化浏览器，密码和 2FA 密钥不经 stdio 传输。
+
+取消发送 `cancelAutomated` 和对应的 `operationID`，仅取消匹配的后台任务。Windows 等待原始 `addAutomated` 回复并完成浏览器清理后才能开始下一条或释放批量锁。错误回复只包含固定脱敏信息及 `errorCode`：`cancelled`、`identityMismatch`、`duplicate` 或 `oauthFailed`；浏览器层另行提供密码、2FA、停用、限流、网络、人工处理等分类。
+
+`login.json` 由 Windows 层在成功登记后使用原子写入保存，字段为 `email`、`password`、`secret`，内容按用户配置为明文，保留当前用户专属 ACL。它不属于账号快照或登记表；Swift 删除账号目录时一并移除。
+
+## 后台运行时
 
 正式包内嵌 Swift 后台与运行时压缩包，启动时按压缩包摘要解压和校验文件。后台路径可通过 `CODEX_SWITCHER_HOST_PATH` 指定。退出时关闭输入、等待后台结束，超时后结束进程树。
 

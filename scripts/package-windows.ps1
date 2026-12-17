@@ -37,11 +37,18 @@ try {
     if (Test-Path -LiteralPath $runtimeZip) { Remove-Item -LiteralPath $runtimeZip }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($runtimeStaging, $runtimeZip)
+    # Embed the Windows Playwright driver; the browser itself comes from installed Edge/Chrome.
+    & $Dotnet build (Join-Path $windowsRoot 'CodexAccountSwitcher.Core/CodexAccountSwitcher.Core.csproj') -c Release --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'Browser adapter build failed.' }
+    $driverDirectory = Join-Path $windowsRoot 'CodexAccountSwitcher.Core/bin/Release/net10.0-windows/.playwright'
+    $driverZip = Join-Path $artifactRoot 'PlaywrightRuntime.zip'
+    if (Test-Path -LiteralPath $driverZip) { Remove-Item -LiteralPath $driverZip }
+    [IO.Compression.ZipFile]::CreateFromDirectory($driverDirectory, $driverZip)
     & $Dotnet publish (Join-Path $windowsRoot 'CodexAccountSwitcher/CodexAccountSwitcher.csproj') `
         -c Release -r win-x64 --self-contained true -o $staging `
         -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
         -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
-        "-p:SwiftRuntimeArchive=$runtimeZip" --nologo
+        "-p:SwiftRuntimeArchive=$runtimeZip" "-p:PlaywrightRuntimeArchive=$driverZip" --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed.' }
     $filename = 'CodexAccountHub-windows-x64.exe'
     $builtExe = Join-Path $staging $filename
@@ -49,6 +56,13 @@ try {
     $expectedVersion = ([xml](Get-Content -Raw (Join-Path $windowsRoot 'Directory.Build.props'))).Project.PropertyGroup.Version
     $packageVersion = ([Version](Get-Item -LiteralPath $builtExe).VersionInfo.FileVersion).ToString(3)
     if ($packageVersion -ne $expectedVersion) { throw "EXE version $packageVersion does not match $expectedVersion." }
+    # Remove redundant development helpers after verifying their staging destination.
+    $driverCopy = [IO.Path]::GetFullPath((Join-Path $staging '.playwright'))
+    $stagingPrefix = [IO.Path]::GetFullPath($staging).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if (-not $driverCopy.StartsWith($stagingPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Driver cleanup escaped staging.' }
+    if (Test-Path -LiteralPath $driverCopy) { Remove-Item -LiteralPath $driverCopy -Recurse -Force }
+    $driverHelper = Join-Path $staging 'playwright.ps1'
+    if (Test-Path -LiteralPath $driverHelper) { Remove-Item -LiteralPath $driverHelper }
     $unexpectedFiles = @(Get-ChildItem -LiteralPath $staging -File | Where-Object { $_.Name -ne $filename })
     if ($unexpectedFiles.Count -ne 0) { throw 'Single-file publish left unexpected runtime files.' }
     $artifact = Join-Path $artifactRoot $filename

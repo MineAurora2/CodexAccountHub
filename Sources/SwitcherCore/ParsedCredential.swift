@@ -133,7 +133,7 @@ public enum ISO8601Timestamp {
                 date,
                 EncodingError.Context(
                     codingPath: encoder.codingPath,
-                    debugDescription: "Date is outside the representable ISO-8601 range."
+                    debugDescription: "日期超出 ISO-8601 可表示的范围。"
                 )
             )
         }
@@ -147,7 +147,7 @@ public enum ISO8601Timestamp {
         guard let date = parse(text) else {
             throw DecodingError.dataCorruptedError(
                 in: container,
-                debugDescription: "Expected date string to be ISO8601-formatted."
+                debugDescription: "日期字符串必须使用 ISO8601 格式。"
             )
         }
         return date

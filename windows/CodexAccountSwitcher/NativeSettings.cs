@@ -61,7 +61,7 @@ public sealed class NativeSettings
         set
         {
             using var key = Registry.CurrentUser.CreateSubKey(runKey);
-            if (value) key.SetValue("CodexAccountSwitcher", "\"" + (currentProcessPath() ?? throw new IOException("Cannot locate Switcher.")) + "\" --background");
+            if (value) key.SetValue("CodexAccountSwitcher", "\"" + (currentProcessPath() ?? throw new IOException("无法定位切换器程序。")) + "\" --background");
             else key.DeleteValue("CodexAccountSwitcher", false);
             using var settings = Registry.CurrentUser.CreateSubKey(settingsKey);
             settings.SetValue("LaunchAtLogin", value ? 1 : 0);
@@ -171,7 +171,7 @@ public sealed class NativeSettings
 
             try
             {
-                using var helper = startProcess(start) ?? throw new IOException("Could not start update installer.");
+                using var helper = startProcess(start) ?? throw new IOException("无法启动更新安装程序。");
             }
             catch (Exception ex)
             {

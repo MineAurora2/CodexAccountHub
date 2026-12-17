@@ -131,7 +131,7 @@ public actor AccountStore: AccountStoring {
         var seenIDs = Set<UUID>(minimumCapacity: loaded.accounts.count)
         for profile in loaded.accounts where !seenIDs.insert(profile.id).inserted {
             throw DecodingError.dataCorrupted(
-                DecodingError.Context(codingPath: [], debugDescription: "Duplicate account profile ID.")
+                DecodingError.Context(codingPath: [], debugDescription: "账号资料标识重复。")
             )
         }
         var changed = false
@@ -589,7 +589,7 @@ public actor AccountStore: AccountStoring {
                 try saveRegistry(original)
             } catch {
                 throw NSError(domain: "CodexAccountSwitcher.AccountStore", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "\(removalError.localizedDescription) Restoring the account list also failed: \(error.localizedDescription)",
+                    NSLocalizedDescriptionKey: "\(removalError.localizedDescription)；恢复账号列表也失败了：\(error.localizedDescription)",
                 ])
             }
             throw removalError
@@ -599,12 +599,12 @@ public actor AccountStore: AccountStoring {
     public func organize(_ change: OrganizationChange) throws -> AccountRegistry {
         var current = try loadRegistry()
         if ["create", "rename", "delete"].contains(change.action) {
-            guard change.kind == "tag" || change.kind == "group" else { throw OrganizationError("Invalid category kind.") }
+            guard change.kind == "tag" || change.kind == "group" else { throw OrganizationError("分类类型无效。") }
             var items = change.kind == "tag" ? current.tags : current.groups
-            guard change.action != "create" || change.categoryID == nil else { throw OrganizationError("Creation must not specify an existing ID.") }
+            guard change.action != "create" || change.categoryID == nil else { throw OrganizationError("新增分类时不能指定已有标识。") }
             let index = items.firstIndex { $0.id == change.categoryID }
             if change.action != "create" {
-                guard let index, !items[index].builtIn else { throw OrganizationError("Category is missing or built in.") }
+                guard let index, !items[index].builtIn else { throw OrganizationError("分类不存在，或属于不可修改的内置分类。") }
             }
             if change.action == "delete" {
                 items.remove(at: index!)
@@ -615,7 +615,7 @@ public actor AccountStore: AccountStoring {
             } else {
                 let name = (change.name ?? "").trimmedFast()
                 guard !name.isEmpty, !items.contains(where: { $0.id != change.categoryID && $0.name.equalsIgnoringCase(name) }) else {
-                    throw OrganizationError("Name must be nonempty and unique.")
+                    throw OrganizationError("名称不能为空，且不能与已有名称重复。")
                 }
                 if let index { items[index].name = name }
                 else { items.append(AccountCategory(name: name)) }
@@ -624,11 +624,11 @@ public actor AccountStore: AccountStoring {
         } else {
             guard ["details", "addTags", "removeTags", "setGroup"].contains(change.action),
                   let ids = change.accountIDs, !ids.isEmpty,
-                  Set(ids).isSubset(of: Set(current.accounts.map(\.id))) else { throw OrganizationError("Invalid accounts or operation.") }
+                  Set(ids).isSubset(of: Set(current.accounts.map(\.id))) else { throw OrganizationError("账号或操作无效。") }
             let tags = change.tagIDs ?? []
             guard Set(tags).isSubset(of: Set(current.tags.map(\.id))),
                   change.groupID == nil || current.groups.contains(where: { $0.id == change.groupID }) else {
-                throw OrganizationError("Unknown tag or group.")
+                throw OrganizationError("标签或分组不存在。")
             }
             for i in current.accounts.indices where ids.contains(current.accounts[i].id) {
                 switch change.action {
@@ -807,7 +807,7 @@ public actor AccountStore: AccountStoring {
 
     private func windowsError(_ code: UInt32) -> NSError {
         NSError(domain: "CodexAccountSwitcher.Windows", code: Int(code), userInfo: [
-            NSLocalizedDescriptionKey: "Windows could not access private account storage (error \(code)).",
+            NSLocalizedDescriptionKey: "Windows 无法访问私有账号存储（错误 \(code)）。",
         ])
     }
 

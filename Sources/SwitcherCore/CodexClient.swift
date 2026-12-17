@@ -752,7 +752,7 @@ private actor JSONRPCSession {
 
     func initialize(timeout: Duration, clientVersion: String) async throws {
         let version = quotedJSONString(clientVersion)
-        let info = #"{"name":"codex_account_hub","title":"CodexAccountHub","version":\#(version)}"#
+        let info = #"{"name":"codex_account_hub","title":"Codex账号切换器","version":\#(version)}"#
         try await send(#"{"method":"initialize","id":0,"params":{"clientInfo":\#(info)}}"#, timeout: timeout)
         _ = try await response(id: 0, timeout: timeout)
         try await send(#"{"method":"initialized","params":{}}"#, timeout: timeout)
@@ -986,7 +986,7 @@ public struct CodexExecutableLocator: Sendable {
                 return try checkedNativeExecutable(native.resolvingSymlinksInPath())
             }
         }
-        throw CodexClientError.processLaunchFailed("The official Codex npm package is missing its native executable.")
+        throw CodexClientError.processLaunchFailed("官方 Codex npm 包缺少本机可执行文件。")
     }
 
     private func checkedNativeExecutable(_ executable: URL) throws -> URL {
@@ -996,7 +996,7 @@ public struct CodexExecutableLocator: Sendable {
         let prefix = Array(try handle.read(upToCount: 4) ?? Data())
         let isNative = prefix.starts(with: [0x4d, 0x5a])
         guard isNative else {
-            throw CodexClientError.processLaunchFailed("Credential renewal requires a native Codex executable or its official npm launcher.")
+            throw CodexClientError.processLaunchFailed("更新凭据需要 Codex 本机可执行文件或官方 npm 启动器。")
         }
         return resolved
     }
@@ -1009,7 +1009,7 @@ public struct CodexExecutableLocator: Sendable {
         let cpu = "x64"
         let machine = "x86_64"
         #else
-        throw CodexClientError.processLaunchFailed("Unsupported Codex npm architecture.")
+        throw CodexClientError.processLaunchFailed("不支持此 Codex npm 架构。")
         #endif
         return ("@openai/codex-win32-\(cpu)", "\(machine)-pc-windows-msvc", "codex.exe")
     }
@@ -1190,9 +1190,9 @@ public struct CodexClient: AccountClient {
     @Sendable
     public static func defaultOpenBrowser(_ url: URL) async throws {
         guard isSafeSignInURL(url) else {
-            throw CodexClientError.loginFailed("Unsupported sign-in URL.")
+            throw CodexClientError.loginFailed("不支持此登录地址。")
         }
-        throw CodexClientError.loginFailed("A native browser adapter is required.")
+        throw CodexClientError.loginFailed("缺少本机浏览器适配器。")
     }
 
     public func readIdentity(profileHome: URL) async throws -> AccountIdentity {
@@ -1296,7 +1296,7 @@ public struct CodexClient: AccountClient {
             )
             guard completion["success"]?.boolValue == true else {
                 throw CodexClientError.loginFailed(
-                    completion["error"]?.stringValue ?? "The sign-in did not complete."
+                    completion["error"]?.stringValue ?? "登录未完成。"
                 )
             }
             let identityValue = try await session.request(.account(refreshToken: false), id: 2, timeout: requestTimeout)
@@ -1760,7 +1760,7 @@ private actor UsageSession {
             }
             guard writeError == 0 else {
                 throw NSError(domain: "CodexAccountSwitcher.Windows", code: Int(writeError), userInfo: [
-                    NSLocalizedDescriptionKey: "Windows could not write quota model catalog (error \(writeError)).",
+                    NSLocalizedDescriptionKey: "Windows 无法写入用量模型目录（错误 \(writeError)）。",
                 ])
             }
         }

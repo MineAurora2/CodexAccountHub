@@ -70,6 +70,23 @@ internal static class DesktopCloseChecks
             await VerifySelfProtectionAsync();
             await controller.CloseAsync(CancellationToken.None);
             Console.WriteLine("PASS: closing an already stopped Desktop is harmless.");
+            proxyListener.Stop();
+            Prepare(newExecutable);
+            await controller.OpenNormallyAsync(CancellationToken.None);
+            await WaitUntilReadyAsync(newExecutable);
+            using (var launch = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(newExecutable)!, "launch.json")))) {
+                Require(launch.RootElement.GetProperty("proxy").GetString() == Environment.GetEnvironmentVariable("HTTPS_PROXY"),
+                    "Normal launch must preserve the system environment without injecting the tool proxy.");
+                Require(launch.RootElement.GetProperty("args").GetArrayLength() == 0, "Normal launch must not add proxy arguments.");
+            }
+            using (var running = FindFixture(newExecutable)) {
+                Require(running != null, "Normal launch must open the fixture despite the unavailable proxy listener.");
+                await controller.OpenNormallyAsync(CancellationToken.None);
+                Require(!running!.HasExited, "Normal launch while already running must not terminate the existing client.");
+            }
+            Require(NetworkProxy.Current == proxy, "Normal launch must not modify global proxy settings.");
+            await controller.CloseAsync(CancellationToken.None);
+            Console.WriteLine("PASS: normal launch bypasses tool proxy checks and preserves existing processes and proxy settings.");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
@@ -219,7 +236,7 @@ internal static class DesktopCloseChecks
             await controller.CloseAsync(CancellationToken.None);
             throw new InvalidOperationException("A tree containing the caller must be rejected.");
         }
-        catch (IOException ex) when (ex.Message.Contains("switcher process")) { }
+        catch (IOException ex) when (ex.Message.Contains("切换器自身")) { }
         Console.WriteLine("PASS: a tree containing the switcher fails before terminating processes.");
     }
 

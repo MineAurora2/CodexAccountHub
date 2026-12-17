@@ -15,16 +15,16 @@ public enum LiveSubscriptionError: Error, Equatable, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidCredential: "The saved login does not match this account or lacks the required credentials."
-        case .unauthenticated: "The subscription service requires a renewed login."
-        case .forbidden: "The subscription service did not allow this account query."
-        case .rateLimited: "The subscription service is temporarily rate limited."
-        case .serverUnavailable: "The subscription service is temporarily unavailable."
-        case .redirected: "The subscription service returned an unexpected redirect."
-        case .responseTooLarge: "The subscription service response exceeded the size limit."
-        case .invalidResponse: "The subscription service returned incomplete or invalid subscription information."
-        case .timedOut: "The subscription query timed out."
-        case .requestFailed: "The subscription query could not be completed."
+        case .invalidCredential: "保存的登录与此账号不匹配，或缺少所需凭据。"
+        case .unauthenticated: "订阅服务要求重新登录。"
+        case .forbidden: "订阅服务不允许查询此账号。"
+        case .rateLimited: "订阅服务暂时限制了请求频率。"
+        case .serverUnavailable: "订阅服务暂时不可用。"
+        case .redirected: "订阅服务返回了意外的重定向。"
+        case .responseTooLarge: "订阅服务响应超出大小限制。"
+        case .invalidResponse: "订阅服务返回的订阅信息不完整或无效。"
+        case .timedOut: "订阅查询超时。"
+        case .requestFailed: "无法完成订阅查询。"
         }
     }
 }

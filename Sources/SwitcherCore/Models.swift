@@ -37,7 +37,7 @@ extension String {
 }
 
 public enum SwitcherVersion {
-    public static let current = "0.2.8"
+    public static let current = "0.2.9"
 }
 
 public struct AccountProfile: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -172,15 +172,6 @@ public struct OrganizationError: LocalizedError, Sendable {
     init(_ message: String) { errorDescription = message }
 }
 
-public enum AppLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
-    case system
-    case english
-    case simplifiedChinese
-    case italian
-
-    public var id: String { rawValue }
-}
-
 public enum StatusBarUsageWindow: String, Codable, CaseIterable, Identifiable, Sendable {
     case fiveHour
     case weekly
@@ -195,7 +186,6 @@ public enum PopoverAccountRows: Int, Codable, CaseIterable, Sendable {
 }
 
 public struct AppSettings: Codable, Equatable, Sendable {
-    public var language: AppLanguage
     public var showsMenuBarPercentage: Bool
     public var showsFiveHourUsage: Bool
     public var statusBarUsageWindow: StatusBarUsageWindow
@@ -206,14 +196,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public static let lowUsageThresholdRange = 1...99
 
     public static let `default` = AppSettings(
-        language: .simplifiedChinese,
         showsMenuBarPercentage: true,
         showsFiveHourUsage: true,
         statusBarUsageWindow: .fiveHour
     )
 
     public init(
-        language: AppLanguage,
         showsMenuBarPercentage: Bool = true,
         showsFiveHourUsage: Bool = true,
         statusBarUsageWindow: StatusBarUsageWindow = .fiveHour,
@@ -221,7 +209,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         popoverAccountRows: PopoverAccountRows = .three,
         lowUsageThreshold: Int? = nil
     ) {
-        self.language = language
         self.showsMenuBarPercentage = showsMenuBarPercentage
         self.showsFiveHourUsage = showsFiveHourUsage
         self.statusBarUsageWindow = statusBarUsageWindow
@@ -232,7 +219,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .simplifiedChinese
         showsMenuBarPercentage = try container.decodeIfPresent(
             Bool.self,
             forKey: .showsMenuBarPercentage
@@ -257,7 +243,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .lowUsageThreshold,
                 in: container,
-                debugDescription: "Low usage reminder threshold must be between 1 and 99."
+                debugDescription: "低额度提醒阈值必须为 1 至 99。"
             )
         }
     }
@@ -335,7 +321,7 @@ public struct AccountIdentity: Equatable, Sendable {
 
     public var suggestedDisplayName: String {
         guard let email, let localPart = email.split(separator: "@").first else {
-            return "Codex Account"
+            return "Codex 账号"
         }
         return String(localPart)
     }
@@ -379,7 +365,7 @@ public struct OperationError: LocalizedError, Equatable, Sendable {
     }
 
     public var errorDescription: String? {
-        let title = L10n.string(titleKey, language: .english)
+        let title = L10n.string(titleKey)
         if let stage {
             return "\(title) (\(stage.rawValue)): \(message)"
         }
@@ -411,23 +397,23 @@ public enum AccountStoreError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .profileNotFound:
-            "The account profile could not be found."
+            "找不到账号资料。"
         case .activeProfileMissing:
-            "No active account profile is configured."
+            "尚未配置当前账号。"
         case .activeCredentialMissing:
-            "The active Codex auth.json file is missing."
+            "当前 Codex 的 auth.json 凭据文件不存在。"
         case .activeCredentialMismatch:
-            "Codex is signed in to a different account than Switcher expects. No saved credential was overwritten. Use Register Current Account to associate the current login before switching."
+            "Codex 当前登录与切换器记录的账号不一致，已保留原有凭据。请先使用“登记当前登录账号”关联当前登录，再切换账号。"
         case .targetCredentialMissing:
-            "The selected account has no saved auth.json file."
+            "所选账号没有保存的 auth.json 凭据文件。"
         case .duplicateAccount:
-            "This account is already saved. Select the existing account instead."
+            "此账号已保存，请选择已有账号。"
         case .cannotRemoveActiveAccount:
-            "The active account cannot be removed."
+            "无法移除当前账号。"
         case .accountOperationInProgress:
-            "Wait for the current account operation to finish."
+            "请等待当前账号操作完成。"
         case .invalidUsageThreshold:
-            "The low usage reminder requires a threshold from 1% to 99%."
+            "低额度提醒阈值必须为 1% 至 99%。"
         }
     }
 }
@@ -447,25 +433,25 @@ public enum CodexClientError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .executableNotFound:
-            "The Codex executable could not be found."
+            "找不到 Codex 可执行文件。"
         case let .processLaunchFailed(message):
-            "Codex app-server failed to start: \(message)"
+            "Codex 后台启动失败：\(message)"
         case .malformedResponse:
-            "Codex app-server returned malformed JSON."
+            "Codex 后台返回了无效的 JSON 数据。"
         case let .remoteError(code, message):
-            code.map { "Codex app-server error \($0): \(message)" } ?? "Codex app-server error: \(message)"
+            code.map { "Codex 后台错误 \($0): \(message)" } ?? "Codex 后台错误：\(message)"
         case .connectionClosed:
-            "Codex app-server closed the connection."
+            "Codex 后台已关闭连接。"
         case let .connectionClosedWithDetails(details):
-            "Codex app-server closed the connection: \(details)"
+            "Codex 后台已关闭连接：\(details)"
         case .timeout:
-            "Codex app-server did not respond before the timeout."
+            "Codex 后台响应超时。"
         case .identityUnavailable:
-            "Codex did not return an account identity."
+            "Codex 未返回账号身份。"
         case .weeklyUsageUnavailable:
-            "No weekly Codex Usage window is available."
+            "暂无可用的 Codex 每周用量。"
         case let .loginFailed(message):
-            "Codex login failed: \(message)"
+            "Codex 登录失败：\(message)"
         }
     }
 }
