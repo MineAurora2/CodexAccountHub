@@ -154,7 +154,7 @@ internal static partial class Program
             Assert(All<TextBlock>(window).Any(text => text.Text == "personal@example.test"), "A note must retain the identifiable email.");
             window.Navigate("settings"); Render(window, Path.Combine(output, "settings-zh.png"));
             var settingsHeight = window.ActualHeight;
-            Assert(All<TabControl>(window).Single().Items.Count == 4, "Settings must provide four category tabs.");
+            Assert(All<TabControl>(window).Single().Items.Count == 5, "Settings must provide five category tabs including Logs.");
             Assert(!All<TextBox>(window).Any(), "General must not display proxy fields.");
             Assert(All<CheckBox>(window).Any(toggle => AutomationName(toggle) == "窗口置顶"), "General must preserve always-on-top settings.");
             SelectSettingsTab(window, 1);
@@ -172,6 +172,30 @@ internal static partial class Program
             Assert(All<TextBlock>(window).Any(text => text.Text == client.State.Text("status_bar_usage_window_hint")),
                 "General must explain weekly fallback when five-hour quota is unavailable.");
             SelectSettingsTab(window, 2);
+            var autoSwitch = All<CheckBox>(window).Single(toggle => AutomationName(toggle) == "低额度自动切换账号");
+            var autoWindow = All<ComboBox>(window).Single(box => AutomationName(box) == "自动切换判断额度");
+            var autoStrategy = All<ComboBox>(window).Single(box => AutomationName(box) == "自动切换策略");
+            var autoThreshold = All<ComboBox>(window).Single(box => AutomationName(box) == "自动切换阈值");
+            Assert(autoSwitch.IsChecked == false && autoWindow.SelectedItem as string == "5 小时"
+                && autoStrategy.SelectedItem as string == "额度优先" && autoThreshold.SelectedItem as string == "5%",
+                "Automatic switching must default to off, five hours, quota priority and five percent.");
+            autoSwitch.IsChecked = true; autoSwitch.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            autoWindow.SelectedIndex = 1; autoStrategy.SelectedIndex = 2; autoThreshold.SelectedIndex = 0;
+            Assert(client.State.Settings.EffectiveAutoSwitch == new AutoSwitchPreferences(true, "weekly", 0, "sequential"),
+                "Automatic switching controls must save all preferences without overwriting one another.");
+            Assert(client.State.Settings.StatusBarUsageWindow == "fiveHour" && client.State.Settings.LowUsageThreshold == null,
+                "Automatic switching must be independent of tray display and reminder thresholds.");
+            window.Navigate("accounts"); window.Navigate("settings"); SelectSettingsTab(window, 2);
+            Assert(All<ComboBox>(window).Single(box => AutomationName(box) == "自动切换阈值").SelectedIndex == 0,
+                "Recreating settings controls must restore the saved automatic switch preferences.");
+            var autoContinue = All<CheckBox>(window).Single(toggle => AutomationName(toggle) == "切换账号后自动继续客户端会话");
+            Assert(autoContinue.IsChecked == false, "Desktop auto-continue must default to off.");
+            autoContinue.IsChecked = true;
+            autoContinue.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Assert(FixtureSettings().AutoContinueDesktopSessions, "Desktop auto-continue must persist immediately and survive a settings reload.");
+            autoContinue.IsChecked = false;
+            autoContinue.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Assert(!FixtureSettings().AutoContinueDesktopSessions, "Desktop auto-continue must persist an explicit opt-out.");
             Render(window, Path.Combine(output, "settings-automation-zh.png"));
             var experiment = All<CheckBox>(window).Single(toggle => System.Windows.Automation.AutomationProperties.GetName(toggle) == client.State.Text("auto_reset"));
             Assert(experiment.IsChecked == false, "Auto-reset must default to off.");
@@ -276,6 +300,8 @@ internal static partial class Program
             VerifyTwoFactorUI(output);
             VerifyPlanBadges(output);
             VerifyStartupSettingsUI(output);
+            VerifyLogsUI(output);
+            VerifyBackgroundRefresh(output);
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
             BatchLoginUiChecks.Run(client);
             Console.WriteLine("PASS: native taskbar window, focus persistence, compact home, full-row confirmation, management, immediate settings and optional five-hour usage.");
@@ -341,7 +367,9 @@ internal static partial class Program
                     window = new MainWindow(new FixtureClient(), native: FixtureSettings()); window.Show();
                     await window.CheckStartupProxyAsync(CancellationToken.None, _ => Task.FromException<string>(new IOException("fixture unavailable")));
                     window.UpdateLayout();
-                    Assert(All<TextBlock>(window).Any(t => t.Text.Contains("启动代理检查失败：fixture unavailable")), "Proxy failure must be visible on the home page.");
+                    Assert(!All<TextBlock>(window).Any(t => t.Text.Contains("启动代理检查失败：fixture unavailable")), "Proxy failure must not occupy the home page.");
+                    window.Navigate("settings"); SelectSettingsTab(window, 4);
+                    Assert(All<TextBlock>(window).Any(t => t.Text.Contains("启动代理检查失败：fixture unavailable")), "Proxy failure must be preserved in Logs.");
                     Render(window, Path.Combine(output, "startup-proxy-failure-zh.png"));
                     window.CloseForExit();
 
@@ -850,9 +878,12 @@ internal static partial class Program
             }
             return Task.CompletedTask;
         }
-        public event Action? Changed { add {} remove {} }
+        public event Action? Changed;
+        public void RaiseChanged() => Changed?.Invoke();
         public List<string> Commands { get; } = [];
         public AccountSnapshot State { get; set; }
+        public ApplicationLog MessageLog { get; set; } = new();
+        public string? DesktopResumeStatus { get; set; }
         public FixtureClient() {
             var id = Guid.Parse("11111111-1111-1111-1111-111111111111");
             var time = new DateTimeOffset(2026, 9, 15, 9, 25, 0, TimeSpan.FromHours(8));
@@ -909,6 +940,11 @@ internal static partial class Program
         public Task SetLowUsageThresholdAsync(int? threshold)
         {
             Commands.Add("lowUsageThreshold:" + threshold);
+            return Task.CompletedTask;
+        }
+        public Task SetAutoSwitchSettingsAsync(AutoSwitchPreferences settings)
+        {
+            State = State with { Settings = State.Settings with { AutoSwitch = settings } };
             return Task.CompletedTask;
         }
         public Task SetAccountNoteAsync(Guid accountID, string note)

@@ -14,6 +14,7 @@ internal sealed class TwoFactorWindow : Window
 {
     private readonly Func<DateTimeOffset> clock;
     private readonly Action<string> copy;
+    private readonly Action<string>? log;
     private readonly DispatcherTimer timer;
     private readonly TextBox secret = new() { Name = "TwoFactorSecret", MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center, IsUndoEnabled = false };
     private readonly TextBlock code = new() { Name = "TwoFactorCode", Text = "------", FontSize = 40, FontFamily = new FontFamily("Consolas"), HorizontalAlignment = HorizontalAlignment.Center };
@@ -26,10 +27,11 @@ internal sealed class TwoFactorWindow : Window
 
     internal bool IsTimerRunning => timer.IsEnabled;
 
-    internal TwoFactorWindow(Func<DateTimeOffset>? clock = null, Action<string>? copy = null)
+    internal TwoFactorWindow(Func<DateTimeOffset>? clock = null, Action<string>? copy = null, Action<string>? log = null)
     {
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
         this.copy = copy ?? Clipboard.SetText;
+        this.log = log;
         Title = "2FA 双因素认证码生成器";
         Icon = BitmapFrame.Create(App.IconUri);
         Width = 420; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize;
@@ -80,6 +82,7 @@ internal sealed class TwoFactorWindow : Window
             status.Text = valid ? "" : string.IsNullOrWhiteSpace(secret.Text)
                 ? "输入密钥后将自动显示验证码。"
                 : "密钥无效，请检查 Base32 字符及末尾填充。";
+            log?.Invoke(status.Text);
         }
     }
 
@@ -95,6 +98,7 @@ internal sealed class TwoFactorWindow : Window
         catch (ExternalException) {
             status.Text = "剪贴板暂时不可用，请重试。";
         }
+        log?.Invoke(status.Text);
         feedbackUntil = clock().AddSeconds(3);
     }
 

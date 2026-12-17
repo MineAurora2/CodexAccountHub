@@ -2,6 +2,20 @@ using System.Security.AccessControl;
 using CodexAccountSwitcher.Checks;
 using CodexAccountSwitcher.Core;
 
+if (args.FirstOrDefault() == "message-log") {
+    ApplicationLogChecks.Run();
+    return 0;
+}
+
+if (args.FirstOrDefault() == "desktop-resume") {
+    await DesktopResumeChecks.RunAsync();
+    return 0;
+}
+if (args.FirstOrDefault() == "desktop-resume-live" && args.Length == 2) {
+    await DesktopResumeChecks.RunLiveAsync(args[1]);
+    return 0;
+}
+
 if (args.FirstOrDefault() == "batch-live" && args.Length == 2) {
     return await LiveBatchLoginCheck.RunAsync(args[1]);
 }
@@ -131,6 +145,12 @@ try {
         catch (IOException) { }
         CheckSupport.Require(client.State.Accounts.Length == 0, "Isolated startup should have no accounts.");
         CheckSupport.Require(client.State.Settings.StatusBarUsageWindow == "fiveHour", "Five-hour usage should be the default tray window.");
+        CheckSupport.Require(client.State.Settings.EffectiveAutoSwitch == new AutoSwitchPreferences(), "Old settings must default automatic switching off.");
+        await client.SetAutoSwitchSettingsAsync(new(true, "weekly", 7, "resetPriority"));
+        await CheckSupport.UntilAsync(() => client.State.Settings.EffectiveAutoSwitch == new AutoSwitchPreferences(true, "weekly", 7, "resetPriority"));
+        try { await client.SetAutoSwitchSettingsAsync(new(true, "fiveHour", 100)); throw new InvalidOperationException("Invalid threshold must be rejected."); }
+        catch (IOException) { }
+        CheckSupport.Require(client.State.Settings.EffectiveAutoSwitch.Threshold == 7, "Invalid updates must preserve the last valid settings.");
         CheckSupport.Require(client.State.Text("manage") == "管理账号" && !client.State.Settings.ShowsFiveHourUsage,
             "Legacy English preferences must use Chinese and retain the saved usage choice.");
         await client.CommandAsync("fiveHour", value: true);
@@ -155,6 +175,8 @@ try {
         CheckSupport.Require(second.State.Tags?.Length == 5, "Categories must survive a host restart.");
         CheckSupport.Require(second.State.Settings.ShowsFiveHourUsage, "Settings must survive a host restart.");
         CheckSupport.Require(second.State.Settings.StatusBarUsageWindow == "weekly", "Tray usage selection must survive a host restart.");
+        CheckSupport.Require(second.State.Settings.EffectiveAutoSwitch == new AutoSwitchPreferences(true, "weekly", 7, "resetPriority"),
+            "Automatic switching strategy, window, threshold and enablement must survive host restart.");
     }
     Console.WriteLine("PASS: native transport, shared snapshots/localization, immediate settings, private ACL and restart persistence.");
     return 0;

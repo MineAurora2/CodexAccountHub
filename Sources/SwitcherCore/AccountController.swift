@@ -10,6 +10,13 @@ open class AccountController {
     public var onWillChange: (@MainActor () -> Void)?
     public var onChange: (@MainActor () -> Void)?
     public var onLowUsage: (@MainActor (_ title: String, _ message: String) -> Void)?
+    public var onAutomationNotification: (@MainActor (_ title: String, _ message: String) -> Void)?
+    public var onSwitchFinished: (@MainActor () -> Void)?
+    public var automaticSwitchSuspended = false
+    public private(set) var automaticSwitchStatus: String? {
+        willSet { if newValue != automaticSwitchStatus { prepareForMutation() } }
+        didSet { if automaticSwitchStatus != oldValue { finishMutation() } }
+    }
 
     private var batchDepth = 0
     private var didSendWillChangeInBatch = false
@@ -76,6 +83,14 @@ open class AccountController {
     private var autoReset: AutoReset?
     private var resetExpiryTask: Task<Void, Never>?
     private var hasPendingResetCheck = false
+    private let automaticSwitchAllowed: @MainActor @Sendable () async -> Bool
+    private let automaticSwitchNow: @Sendable () -> Date
+    private var automaticMonitor: Task<Void, Never>?
+    private var automaticCheck: Task<Void, Never>?
+    private var automaticInterval: Duration = .seconds(60)
+    private var pendingAutomaticCheck = false
+    private var automaticRetryAt = Date.distantPast
+    private var lastAutomaticNotice: String?
 
     public var resetExpiryLogURL: URL { store.resetExpiryLogURL }
 
@@ -83,12 +98,16 @@ open class AccountController {
         store: AccountStore,
         codex: any AccountClient,
         switchService: any SwitchServicing,
-        subscriptionClient: (any SubscriptionClient)? = nil
+        subscriptionClient: (any SubscriptionClient)? = nil,
+        automaticSwitchAllowed: @escaping @MainActor @Sendable () async -> Bool = { false },
+        automaticSwitchNow: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.store = store
         self.codex = codex
         self.switchService = switchService
         self.subscriptionClient = subscriptionClient
+        self.automaticSwitchAllowed = automaticSwitchAllowed
+        self.automaticSwitchNow = automaticSwitchNow
     }
 
     private func prepareForMutation() {
@@ -245,10 +264,11 @@ open class AccountController {
         )
     }
 
-    public func startBackgroundUsageRefresh(every interval: Duration = .seconds(300)) async {
+    public func startBackgroundUsageRefresh(every interval: Duration = .seconds(300), automaticSwitchEvery: Duration = .seconds(60)) async {
         let generation = UUID()
         backgroundPollGeneration = generation
         isBackgroundUsageRefreshEnabled = true
+        automaticInterval = automaticSwitchEvery
         backgroundPollTask?.cancel()
         backgroundPollTask = nil
         await start()
@@ -267,10 +287,14 @@ open class AccountController {
                 self.refreshWeeklyUsage()
             }
         }
+        configureAutomaticSwitchMonitor()
     }
 
     public func stopBackgroundUsageRefresh() {
         isBackgroundUsageRefreshEnabled = false
+        automaticMonitor?.cancel(); automaticMonitor = nil
+        automaticCheck?.cancel()
+        pendingAutomaticCheck = false
         backgroundPollGeneration = UUID()
         hasPendingResetCheck = false
         backgroundPollTask?.cancel()
@@ -556,10 +580,15 @@ open class AccountController {
         guard !isMutating, !isAddingAccount else { return }
         isMutating = true
         defer { isMutating = false; refreshWeeklyUsage() }
+        _ = await performSwitchAccount(to: id)
+    }
+
+    private func performSwitchAccount(to id: UUID) async -> Bool {
+        defer { onSwitchFinished?() }
         do {
             try await cancelUsageRefresh()
             try await syncActiveIdentity()
-            guard id != activeAccountID else { return }
+            guard id != activeAccountID else { return true }
             try await switchService.switchAccount(to: id)
             let registry = try await store.loadRegistry()
             withBatchedUpdates {
@@ -567,6 +596,7 @@ open class AccountController {
                 activeIdentityConfirmed = true
             }
             await refreshSubscriptionSnapshots()
+            return true
         } catch let error as OperationError {
             if error.stage == .reopenDesktop {
                 do {
@@ -577,7 +607,7 @@ open class AccountController {
                     }
                 } catch {
                     reportError(error)
-                    return
+                    return false
                 }
                 visibleError = OperationError(
                     stage: .reopenDesktop,
@@ -595,6 +625,7 @@ open class AccountController {
         } catch {
             reportError(error)
         }
+        return false
     }
 
     public func addAccount() {
@@ -813,6 +844,181 @@ open class AccountController {
         try await task.value
     }
 
+    public func setAutoSwitchSettings(_ value: AutoSwitchSettings) async throws {
+        guard value.isValid else { throw AccountStoreError.invalidUsageThreshold }
+        try await enqueueThrowingSettingsUpdate({ $0.autoSwitch = value }) { [weak self] _ in
+            guard let self else { return }
+            self.lastAutomaticNotice = nil
+            self.automaticRetryAt = .distantPast
+            self.automaticSwitchStatus = value.enabled ? "等待自动切换检测。" : nil
+            self.configureAutomaticSwitchMonitor()
+        }
+    }
+
+    private func configureAutomaticSwitchMonitor() {
+        automaticMonitor?.cancel(); automaticMonitor = nil
+        guard settings.autoSwitch.enabled, isBackgroundUsageRefreshEnabled else { return }
+        if automaticSwitchStatus == nil { automaticSwitchStatus = "等待客户端运行和额度检测。" }
+        requestAutomaticSwitchCheck()
+        let interval = automaticInterval
+        automaticMonitor = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: interval) } catch { return }
+                guard let self, self.isBackgroundUsageRefreshEnabled, self.settings.autoSwitch.enabled else { return }
+                self.requestAutomaticSwitchCheck()
+            }
+        }
+    }
+
+    public func requestAutomaticSwitchCheck() {
+        guard settings.autoSwitch.enabled, isBackgroundUsageRefreshEnabled, automaticCheck == nil else { return }
+        guard !isMutating, !isAddingAccount, !automaticSwitchSuspended, usageRefreshTask == nil else {
+            pendingAutomaticCheck = true
+            return
+        }
+        pendingAutomaticCheck = false
+        automaticCheck = Task { [weak self] in
+            guard let self else { return }
+            await self.performAutomaticSwitchCheck()
+            self.automaticCheck = nil
+        }
+    }
+
+    public func waitForAutomaticSwitchCheck() async { await automaticCheck?.value }
+
+    private func automationNotice(_ key: String, title: String, message: String) {
+        guard key != lastAutomaticNotice else { return }
+        lastAutomaticNotice = key
+        onAutomationNotification?(title, message)
+    }
+
+    private func readAutomaticUsage(_ profile: AccountProfile) async throws -> WeeklyUsage {
+        let home = await store.profileHome(id: profile.id)
+        let usage: WeeklyUsage
+        do { usage = try await codex.readWeeklyUsage(profileHome: home, expectedAccountID: profile.accountID) }
+        catch {
+            if Task.isCancelled { throw CancellationError() }
+            if let prior = usageStates[profile.id]?.displayedUsage { usageStates[profile.id] = .stale(prior, "无法获取实时额度。") }
+            else { usageStates[profile.id] = .unavailable("无法获取实时额度。") }
+            throw error
+        }
+        try Task.checkCancellation()
+        let final = await observeResetExpiry(profile: profile, usage: usage, error: nil) ?? usage
+        usageStates[profile.id] = .loaded(final)
+        try? await store.cacheWeeklyUsage(final, profileID: profile.id)
+        return final
+    }
+
+    private func refreshAutomaticCandidates(excluding originalID: UUID) async -> ([UUID: WeeklyUsage], Int) {
+        let candidates = accounts.filter { $0.id != originalID }
+        let homes = await store.profileHomes(for: candidates.map(\.id))
+        var fresh: [UUID: WeeklyUsage] = [:]
+        var unknown = 0
+        await withTaskGroup(of: UsageRefreshResult.self) { group in
+            for profile in candidates {
+                guard let home = homes[profile.id] else { unknown += 1; continue }
+                group.addTask { [codex] in
+                    do {
+                        try Task.checkCancellation()
+                        return .success(profile.id, try await codex.readWeeklyUsage(profileHome: home, expectedAccountID: profile.accountID))
+                    } catch { return .failure(profile.id, "无法获取实时额度。") }
+                }
+            }
+            for await result in group {
+                guard !Task.isCancelled else { group.cancelAll(); continue }
+                switch result {
+                case let .success(id, usage):
+                    guard let profile = candidates.first(where: { $0.id == id }) else { continue }
+                    let final = await observeResetExpiry(profile: profile, usage: usage, error: nil) ?? usage
+                    usageStates[id] = .loaded(final)
+                    fresh[id] = final
+                case let .failure(id, message):
+                    unknown += 1
+                    if let prior = usageStates[id]?.displayedUsage { usageStates[id] = .stale(prior, message) }
+                    else { usageStates[id] = .unavailable(message) }
+                }
+            }
+        }
+        try? await store.cacheWeeklyUsage(fresh.map { UsageCacheEntry(profileID: $0.key, usage: $0.value, fetchedAt: automaticSwitchNow()) })
+        return (fresh, unknown)
+    }
+
+    private func performAutomaticSwitchCheck() async {
+        guard automaticSwitchNow() >= automaticRetryAt, !automaticSwitchSuspended,
+              !isMutating, !isAddingAccount, await automaticSwitchAllowed(), !Task.isCancelled,
+              !isMutating, !isAddingAccount, !automaticSwitchSuspended,
+              settings.autoSwitch.enabled, isBackgroundUsageRefreshEnabled else { return }
+        guard usageRefreshTask == nil else { pendingAutomaticCheck = true; return }
+        let configured = settings.autoSwitch
+        isMutating = true
+        var attemptedSwitch = false
+        defer {
+            isMutating = false
+            if attemptedSwitch { refreshWeeklyUsage() }
+        }
+        do {
+            await usageTeardownTask?.value
+            await cancelLiveSubscriptionRefresh()
+            try Task.checkCancellation()
+            try await syncActiveIdentity()
+            guard activeIdentityConfirmed, let original = accounts.first(where: { $0.id == activeAccountID }) else { return }
+            let current = try await readAutomaticUsage(original)
+            guard settings.autoSwitch == configured, !automaticSwitchSuspended else { return }
+            guard AutoSwitchPolicy.reading(current, settings: configured) != nil else { throw CodexClientError.weeklyUsageUnavailable }
+            guard AutoSwitchPolicy.requiresSwitch(current, settings: configured) else {
+                lastAutomaticNotice = nil
+                automaticSwitchStatus = "当前账号额度充足。"
+                return
+            }
+            automaticSwitchStatus = "当前账号额度不足，正在检查可用账号。"
+            let (fresh, unknown) = await refreshAutomaticCandidates(excluding: original.id)
+            try Task.checkCancellation()
+            guard settings.autoSwitch == configured, !automaticSwitchSuspended,
+                  activeAccountID == original.id, await automaticSwitchAllowed() else { return }
+            guard settings.autoSwitch == configured, !automaticSwitchSuspended else { return }
+            guard let targetID = AutoSwitchPolicy.target(accounts: accounts, currentID: original.id, usages: fresh, settings: configured),
+                  let target = accounts.first(where: { $0.id == targetID }) else {
+                let window = configured.window == .fiveHour ? "5 小时（缺失时回退每周）" : "每周"
+                let message = "没有符合条件的可用账号：\(window)剩余额度须高于 \(configured.threshold)%，有 5 小时额度的账号周剩余还须至少为 1%。"
+                    + (unknown > 0 ? "\(unknown) 个账号额度查询失败或身份无效，额度未知。" : "")
+                automaticSwitchStatus = "无可用额度会话。" + message
+                automationNotice("empty-\(original.id)", title: "无可用额度会话", message: message)
+                return
+            }
+            lastAutomaticNotice = nil
+            // Re-read both ends immediately before credential handoff. Never select from a cache.
+            let verifiedTarget = try await readAutomaticUsage(target)
+            let verifiedCurrent = try await readAutomaticUsage(original)
+            try await syncActiveIdentity()
+            guard settings.autoSwitch == configured, activeAccountID == original.id,
+                  !automaticSwitchSuspended, !Task.isCancelled, isBackgroundUsageRefreshEnabled,
+                  AutoSwitchPolicy.isCandidate(verifiedTarget, settings: configured),
+                  AutoSwitchPolicy.requiresSwitch(verifiedCurrent, settings: configured),
+                  await automaticSwitchAllowed() else {
+                if settings.autoSwitch == configured { automaticSwitchStatus = "账号状态或额度已变化，等待下次检测。" }
+                return
+            }
+            guard settings.autoSwitch == configured, activeAccountID == original.id,
+                  !automaticSwitchSuspended, !Task.isCancelled else { return }
+            automaticSwitchStatus = "正在自动切换到 \(target.preferredTitle)…"
+            attemptedSwitch = true
+            if await performSwitchAccount(to: targetID) {
+                automaticSwitchStatus = "已自动切换到 \(target.preferredTitle)。"
+                onAutomationNotification?("账号已自动切换", "已切换到 \(target.preferredTitle)，会话恢复遵循自动继续设置。")
+            } else {
+                automaticRetryAt = automaticSwitchNow().addingTimeInterval(300)
+                automaticSwitchStatus = "自动切换失败，5 分钟后重新检测。请检查客户端和账号状态。"
+                automationNotice("failure-\(original.id)", title: "自动切换失败", message: automaticSwitchStatus!)
+            }
+        } catch is CancellationError { }
+        catch {
+            guard settings.autoSwitch == configured else { return }
+            automaticSwitchStatus = "自动切换检测失败，额度未知；下次检测时重试。"
+            automationNotice("query-failure-\(activeAccountID?.uuidString ?? "unknown")", title: "自动切换检测失败",
+                             message: "无法确认当前账号或候选账号的实时额度，本次不切换。请检查网络及登录状态。")
+        }
+    }
+
     private func beginAutoReset(event: String) async throws {
         let history = try await store.loadResetExpiryLog()
         guard settings.autoResetEnabled else { return }
@@ -905,6 +1111,7 @@ open class AccountController {
     }
 
     private func completeRefreshCycle() {
+        if pendingAutomaticCheck { requestAutomaticSwitchCheck() }
         let pendingReset = hasPendingResetCheck
         hasPendingResetCheck = false
         guard isBackgroundUsageRefreshEnabled, settings.autoResetEnabled else { return }
@@ -963,6 +1170,7 @@ open class AccountController {
         tags = registry.tags
         groups = registry.groups
         accounts = registry.accounts
+        if activeAccountID != registry.activeAccountID { lastAutomaticNotice = nil }
         activeAccountID = registry.activeAccountID
         usageStates = usageStates.filter { validIDs.contains($0.key) }
         subscriptionStates = subscriptionStates.filter { validIDs.contains($0.key) }

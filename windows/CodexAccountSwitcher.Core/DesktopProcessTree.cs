@@ -67,7 +67,7 @@ internal static class DesktopProcessTree
         catch (Win32Exception) { return false; }
     }
 
-    private static List<(int Id, int Parent)> ReadParentProcessIds()
+    internal static List<(int Id, int Parent)> ReadParentProcessIds()
     {
         using var snapshot = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
         if (snapshot.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());

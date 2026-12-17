@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -19,6 +20,8 @@ public sealed partial class MainWindow : Window
     private static readonly CultureInfo UiCulture = CultureInfo.GetCultureInfo("zh-CN");
     private readonly IAccountClient client;
     private readonly NativeSettings native;
+    private readonly ApplicationLog messageLog;
+    private bool logRefreshQueued;
     private readonly UpdateRestartHooks restartHooks;
     private readonly string dataPath;
     private readonly string updatesRoot;
@@ -27,6 +30,9 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer stalenessTimer;
     private readonly List<ComboBox> activeComboBoxes = [];
     private ScrollViewer? scrollViewer;
+    private StackPanel? pageBody;
+    private bool externalRefreshQueued;
+    private string? renderedAccountSignature;
     private TwoFactorWindow? twoFactorWindow;
     private BatchLoginWindow? batchLoginWindow;
     private bool automatedBatchBusy;
@@ -44,6 +50,7 @@ public sealed partial class MainWindow : Window
     private bool startupProxyChecked;
     private bool startupProxyChecking;
     public bool IsBusy => client.State.IsMutating || proxyOperation || automatedBatchBusy;
+    internal bool IsAutomationBlocked => proxyOperation || automatedBatchBusy;
     public string CurrentPage => page;
     internal string DataPath => dataPath;
     private AccountSnapshot State => client.State;
@@ -61,6 +68,7 @@ public sealed partial class MainWindow : Window
     {
         this.client = client;
         this.native = native ?? new NativeSettings();
+        messageLog = client.MessageLog ?? new ApplicationLog();
         this.restartHooks = restartHooks ?? new UpdateRestartHooks(() => false, () => { }, () => Task.CompletedTask);
         this.dataPath = !string.IsNullOrWhiteSpace(dataPath)
             ? dataPath
@@ -78,7 +86,8 @@ public sealed partial class MainWindow : Window
         Topmost = this.native.AlwaysOnTop;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         MaxHeight = SystemParameters.WorkArea.Height - 24;
-        client.Changed += OnExternalChanged; this.native.Changed += OnExternalChanged;
+        client.Changed += QueueExternalChanged; this.native.Changed += QueueExternalChanged;
+        messageLog.Changed += OnLogChanged;
         IsVisibleChanged += (_, _) => {
             if (IsVisible) {
                 stalenessTimer.Start();
@@ -96,15 +105,45 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         };
-        Closed += (_, _) => { twoFactorWindow?.Close(); batchLoginWindow?.Close(); stalenessTimer.Stop(); client.Changed -= OnExternalChanged; this.native.Changed -= OnExternalChanged; };
+        Closed += (_, _) => { twoFactorWindow?.Close(); batchLoginWindow?.Close(); stalenessTimer.Stop(); client.Changed -= QueueExternalChanged; this.native.Changed -= QueueExternalChanged; messageLog.Changed -= OnLogChanged; };
         Render();
     }
 
     internal void RefreshIfVisible() { if (IsVisible) OnExternalChanged(); }
 
+    private void QueueExternalChanged()
+    {
+        CaptureMessages();
+        if (externalRefreshQueued || closingForExit || Dispatcher.HasShutdownStarted) return;
+        externalRefreshQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => {
+            externalRefreshQueued = false;
+            if (!closingForExit) OnExternalChanged();
+        }));
+    }
+
+    private string AccountVisualSignature()
+    {
+        var now = clock();
+        return JsonSerializer.Serialize(new {
+            page, State.Accounts, State.ActiveAccountID, State.IsAddingAccount, State.ActiveIdentityConfirmed,
+            State.Settings.ShowsFiveHourUsage, State.Tags, State.Groups, IsBusy,
+            native.CompactAccountView, native.IsInstalling, Update = native.AvailableUpdate?.Version.ToString(),
+            Proxy = NetworkProxy.Current.Enabled, Surface = B("Surface").ToString(),
+            Dates = State.Accounts.Select(row => new {
+                Primary = row.SubscriptionView?.FormatPrimary(now, T),
+                Detail = row.SubscriptionView?.FormatDetail(now, T, UiCulture),
+                Stale = row.SubscriptionView?.NeedsUpdate(now),
+                Reset = row.Usage == null ? null : Reset(row.Usage.ResetsAt)
+            })
+        });
+    }
+
     private void OnExternalChanged()
     {
+        CaptureMessages();
         if (page is "note" or "categories" || organizationDialogOpen) return;
+        if (page is "accounts" or "manage" && renderedAccountSignature == AccountVisualSignature()) return;
         if (Keyboard.FocusedElement is TextBox focused) {
             if (ReferenceEquals(focused, searchBox) && !searchCompositionActive) {
                 var start = focused.SelectionStart;
@@ -129,7 +168,7 @@ public sealed partial class MainWindow : Window
     internal void OpenTwoFactorWindow()
     {
         if (twoFactorWindow == null) {
-            twoFactorWindow = new TwoFactorWindow(clock);
+            twoFactorWindow = new TwoFactorWindow(clock, log: text => messageLog.RecordState("twoFactor", "2FA", text));
             twoFactorWindow.Closed += (_, _) => twoFactorWindow = null;
         }
         twoFactorWindow.Show();
@@ -185,23 +224,12 @@ public sealed partial class MainWindow : Window
 
     private void Render(bool preserveScroll = false)
     {
+        CaptureMessages();
         pendingBackgroundRender = false;
         var previousOffset = preserveScroll ? scrollViewer?.VerticalOffset ?? 0 : 0;
         activeComboBoxes.Clear();
         searchBox = null;
         var body = new StackPanel();
-        if (startupProxyError != null && page == "accounts") {
-            var warning = Text(startupProxyError, 11, muted: true);
-            warning.TextWrapping = TextWrapping.Wrap;
-            var row = Pair(warning, Button("网络代理", () => { selectedSettingsTab = 1; Navigate("settings"); }));
-            row.Margin = new Thickness(20, 12, 20, 0);
-            body.Children.Add(row);
-        }
-        if (State.Error != null || localError != null) {
-            var message = Text(localError ?? State.Error!, 11, muted: true); message.TextWrapping = TextWrapping.Wrap;
-            var box = Pair(message, Button("×", () => { localError = null; _ = Run("dismissError"); Render(preserveScroll: true); }));
-            box.Margin = new Thickness(12, 8, 12, 10); body.Children.Add(box); body.Children.Add(Rule());
-        }
         if (page == "accounts") {
             var commands = new StackPanel { Orientation = Orientation.Horizontal };
             commands.Children.Add(Button(T("manage"), () => Navigate("manage"), "\uE716"));
@@ -213,6 +241,7 @@ public sealed partial class MainWindow : Window
             twoFactor.IsEnabled = true;
             commands.Children.Add(twoFactor);
             var settings = Button("", () => Navigate("settings"), "\uE713");
+            settings.IsEnabled = true;
             settings.Margin = new Thickness(8, 0, 0, 0); settings.ToolTip = T("settings");
             AutomationProperties.SetName(settings, T("settings"));
             if (native.AvailableUpdate != null) {
@@ -253,16 +282,25 @@ public sealed partial class MainWindow : Window
         else if (page == "settings") Settings(body);
         else if (page == "note" && target is { } edited) EditNote(body, edited.Profile);
         else Accounts(body, page == "manage");
-        var viewer = new ScrollViewer {
-            Content = body,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-        };
-        if (preserveScroll && previousOffset > 0) {
-            viewer.Loaded += (_, _) => viewer.ScrollToVerticalOffset(previousOffset);
+        if (scrollViewer == null) {
+            pageBody = body;
+            scrollViewer = new ScrollViewer {
+                Content = pageBody,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            Content = new Border { Background = B("Surface"), Child = scrollViewer };
+        } else {
+            // Keep the Window content, viewport and body attached. Replacing the Window
+            // content during polling resets native sizing/layout and can flash white.
+            var children = body.Children.Cast<UIElement>().ToArray();
+            body.Children.Clear();
+            pageBody!.Children.Clear();
+            foreach (var child in children) pageBody.Children.Add(child);
+            ((Border)Content).Background = B("Surface");
         }
-        scrollViewer = viewer;
-        Content = new Border { Background = B("Surface"), Child = viewer };
+        scrollViewer.ScrollToVerticalOffset(previousOffset);
+        renderedAccountSignature = page is "accounts" or "manage" ? AccountVisualSignature() : null;
     }
 
     private Guid? DraggedAccount(IDataObject data, Guid targetID)
@@ -568,6 +606,8 @@ public sealed partial class MainWindow : Window
             content.Children.Add(address);
         }
         var copy = T(page == "switch" ? "switch_body_windows" : "remove_body_windows");
+        if (page == "switch" && native.AutoContinueDesktopSessions)
+            copy += "\n\n切换前将记录正在运行的客户端会话，切换成功并启动客户端后自动继续。已终止的命令会由会话检查进度后重新处理。";
         var text = Text(copy, 13, muted: true); text.TextWrapping = TextWrapping.Wrap; text.Margin = new Thickness(0, 0, 0, 14); content.Children.Add(text);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(Button(T("cancel"), () => Navigate(page == "remove" ? "manage" : "accounts")));

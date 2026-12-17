@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using CodexAccountSwitcher.Core;
 
 namespace CodexAccountSwitcher;
 
@@ -23,9 +24,17 @@ public sealed partial class MainWindow
         AddTab("网络代理", ProxySettings());
         AddTab(T("settings_automation"), AutomationSettings());
         AddTab("更新", UpdateSettings());
+        var logsLoaded = selectedSettingsTab == 4;
+        AddTab("日志", logsLoaded ? LogsSettings() : SettingsPanel("日志"));
         tabs.SelectedIndex = selectedSettingsTab;
         tabs.SelectionChanged += (_, e) => {
-            if (ReferenceEquals(e.Source, tabs)) selectedSettingsTab = tabs.SelectedIndex;
+            if (ReferenceEquals(e.Source, tabs)) {
+                selectedSettingsTab = tabs.SelectedIndex;
+                if (selectedSettingsTab == 4 && !logsLoaded) {
+                    ((Border)((TabItem)tabs.Items[4]).Content).Child = LogsSettings();
+                    logsLoaded = true;
+                }
+            }
         };
         body.Children.Add(tabs);
         var footer = Text("常规设置即时生效；代理修改需保存并重启。", 10.5, muted: true);
@@ -139,13 +148,18 @@ public sealed partial class MainWindow
     private StackPanel AutomationSettings()
     {
         var settings = SettingsPanel(T("settings_automation"));
+        AutoSwitchControls(settings);
+        SettingsToggle(settings, "切换账号后自动继续客户端会话", native.AutoContinueDesktopSessions,
+            value => native.AutoContinueDesktopSessions = value);
+        var resumeHint = Text("默认关闭。切换前记录正在运行的客户端会话，切换成功并启动客户端后在原会话中继续。已完成、手动停止和历史会话会跳过，恢复结果记录在日志页。", 10.5, muted: true);
+        resumeHint.TextWrapping = TextWrapping.Wrap;
+        resumeHint.Margin = new Thickness(0, 0, 0, 10);
+        settings.Children.Add(resumeHint);
         SettingsToggle(settings, T("auto_reset"), State.Settings.AutoResetEnabled, value => _ = Run("autoReset", value: value));
         var experimentHint = Text(T("auto_reset_hint"), 10.5, muted: true); experimentHint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(experimentHint);
-        settings.Children.Add(Button(T("open_reset_log"), () => {
-            try {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dataPath) { UseShellExecute = true });
-            } catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
-        }));
+        var showLogs = Button("查看日志", () => { selectedSettingsTab = 4; Render(preserveScroll: false); });
+        showLogs.IsEnabled = true;
+        settings.Children.Add(showLogs);
         var lowUsageItems = Enumerable.Range(0, 100).Select(percent => percent == 0 ? T("low_usage_off") : $"{percent}%").ToArray();
         var lowUsage = TrackedComboBox(lowUsageItems, State.Settings.LowUsageThreshold is int threshold and >= 1 and <= 99 ? threshold : 0);
         AutomationProperties.SetName(lowUsage, T("low_usage_reminder"));
@@ -160,6 +174,54 @@ public sealed partial class MainWindow
         settings.Children.Add(reminderRow);
 
         return settings;
+    }
+
+    private void AutoSwitchControls(StackPanel panel)
+    {
+        var value = State.Settings.EffectiveAutoSwitch;
+        SettingsToggle(panel, "低额度自动切换账号", value.Enabled, enabled => Save(value with { Enabled = enabled }));
+        var windowValues = new[] { "fiveHour", "weekly" };
+        var window = TrackedComboBox(new[] { "5 小时", "每周" }, value.Window == "weekly" ? 1 : 0);
+        AddChoice("自动切换判断额度", window);
+        window.SelectionChanged += (_, _) => {
+            if (window.SelectedIndex >= 0) Save(value with { Window = windowValues[window.SelectedIndex] });
+        };
+        var strategies = new[] { "quotaPriority", "resetPriority", "sequential" };
+        var strategy = TrackedComboBox(new[] { "额度优先", "重置时间优先", "顺序模式" }, Math.Max(0, Array.IndexOf(strategies, value.Strategy)));
+        AddChoice("自动切换策略", strategy);
+        strategy.SelectionChanged += (_, _) => {
+            if (strategy.SelectedIndex >= 0) Save(value with { Strategy = strategies[strategy.SelectedIndex] });
+        };
+        var threshold = TrackedComboBox(Enumerable.Range(0, 100).Select(number => number + "%").ToArray(), value.Threshold);
+        AddChoice("自动切换阈值", threshold);
+        threshold.SelectionChanged += (_, _) => {
+            if (threshold.SelectedIndex >= 0) Save(value with { Threshold = threshold.SelectedIndex });
+        };
+        var hint = Text("客户端运行时每分钟检测，剩余 ≤阈值时切换，候选须 >阈值。缺少 5 小时数据时使用周额度；有 5 小时数据但周剩余 <1% 的账号会跳过。无可用账号时发送 Windows 通知。", 10.5, muted: true);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.Margin = new Thickness(0, 0, 0, 12);
+        panel.Children.Add(hint);
+        panel.Children.Add(Rule());
+
+        void AddChoice(string title, ComboBox box)
+        {
+            box.Width = 140;
+            box.IsEnabled = !IsBusy;
+            AutomationProperties.SetName(box, title);
+            var row = Pair(Text(title), box);
+            row.MinHeight = 42;
+            panel.Children.Add(row);
+        }
+        void Save(AutoSwitchPreferences updated)
+        {
+            value = updated;
+            _ = SaveAsync(updated);
+        }
+        async System.Threading.Tasks.Task SaveAsync(AutoSwitchPreferences updated)
+        {
+            try { await client.SetAutoSwitchSettingsAsync(updated); }
+            catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
+        }
     }
 
     private StackPanel UpdateSettings()

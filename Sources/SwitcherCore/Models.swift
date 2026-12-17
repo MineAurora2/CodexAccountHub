@@ -37,7 +37,7 @@ extension String {
 }
 
 public enum SwitcherVersion {
-    public static let current = "0.2.12"
+    public static let current = "0.2.13"
 }
 
 public struct AccountProfile: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -205,6 +205,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var autoResetEnabled: Bool
     public var popoverAccountRows: PopoverAccountRows
     public var lowUsageThreshold: Int?
+    public var autoSwitch: AutoSwitchSettings
 
     public static let lowUsageThresholdRange = 1...99
 
@@ -220,7 +221,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         statusBarUsageWindow: StatusBarUsageWindow = .fiveHour,
         autoResetEnabled: Bool = false,
         popoverAccountRows: PopoverAccountRows = .three,
-        lowUsageThreshold: Int? = nil
+        lowUsageThreshold: Int? = nil,
+        autoSwitch: AutoSwitchSettings = .init()
     ) {
         self.showsMenuBarPercentage = showsMenuBarPercentage
         self.showsFiveHourUsage = showsFiveHourUsage
@@ -228,6 +230,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.autoResetEnabled = autoResetEnabled
         self.popoverAccountRows = popoverAccountRows
         self.lowUsageThreshold = lowUsageThreshold
+        self.autoSwitch = autoSwitch
     }
 
     public init(from decoder: any Decoder) throws {
@@ -252,6 +255,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             forKey: .popoverAccountRows
         ) ?? .three
         lowUsageThreshold = try container.decodeIfPresent(Int.self, forKey: .lowUsageThreshold)
+        autoSwitch = try container.decodeIfPresent(AutoSwitchSettings.self, forKey: .autoSwitch) ?? .init()
         if let lowUsageThreshold, !Self.lowUsageThresholdRange.contains(lowUsageThreshold) {
             throw DecodingError.dataCorruptedError(
                 forKey: .lowUsageThreshold,
@@ -269,6 +273,8 @@ public struct WeeklyUsage: Codable, Equatable, Sendable {
     public let fiveHourResetsAt: Date?
     public let resetCreditsRemaining: Int?
     public let resetCredits: [BankedResetCredit]?
+    public let exactRemainingPercent: Double?
+    public let exactFiveHourRemainingPercent: Double?
 
     public init(
         remainingPercent: Int,
@@ -276,7 +282,9 @@ public struct WeeklyUsage: Codable, Equatable, Sendable {
         fiveHourRemainingPercent: Int? = nil,
         fiveHourResetsAt: Date? = nil,
         resetCreditsRemaining: Int? = nil,
-        resetCredits: [BankedResetCredit]? = nil
+        resetCredits: [BankedResetCredit]? = nil,
+        exactRemainingPercent: Double? = nil,
+        exactFiveHourRemainingPercent: Double? = nil
     ) {
         self.remainingPercent = remainingPercent
         self.resetsAt = resetsAt
@@ -284,6 +292,8 @@ public struct WeeklyUsage: Codable, Equatable, Sendable {
         self.fiveHourResetsAt = fiveHourResetsAt
         self.resetCreditsRemaining = resetCreditsRemaining
         self.resetCredits = resetCredits
+        self.exactRemainingPercent = exactRemainingPercent
+        self.exactFiveHourRemainingPercent = exactFiveHourRemainingPercent
     }
 }
 

@@ -1,6 +1,13 @@
 import Foundation
 import SwitcherCore
 
+private struct AutoSwitchRequest: Decodable, Sendable {
+    let enabled: Bool
+    let window: String
+    let threshold: Int
+    let strategy: String
+}
+
 private struct Request: Decodable, Sendable {
     let id: Int
     let command: String
@@ -14,6 +21,7 @@ private struct Request: Decodable, Sendable {
     var error: String?
     var operationID: Int?
     var expectedEmail: String?
+    var autoSwitch: AutoSwitchRequest?
 }
 
 private struct SnapshotEnvelope: Encodable {
@@ -48,10 +56,17 @@ private struct LowUsageEnvelope: Encodable {
     let message: String
 }
 
+private struct NotificationEnvelope: Encodable {
+    let kind = "notification"
+    let title: String
+    let message: String
+}
+private struct SwitchFinishedEnvelope: Encodable { let kind = "switchFinished" }
+
 private struct DesktopAdapter: DesktopControlling {
     let host: Host
-    func closeDesktop() async throws { try await host.platform("closeDesktop") }
-    func reopenDesktop() async throws { try await host.platform("reopenDesktop") }
+    func closeDesktop() async throws { _ = try await host.platform("closeDesktop") }
+    func reopenDesktop() async throws { _ = try await host.platform("reopenDesktop") }
 }
 
 @MainActor
@@ -62,7 +77,7 @@ final class Host {
     private var nextID = 0
     private var batchActive = false
     private var automatedOperationID: Int?
-    private var pending: [Int: CheckedContinuation<Void, any Error>] = [:]
+    private var pending: [Int: CheckedContinuation<Bool, any Error>] = [:]
     private var commands: [Int: Task<Void, Never>] = [:]
     private var snapshotTask: Task<Void, Never>?
     private let encoder: JSONEncoder = {
@@ -86,10 +101,10 @@ final class Host {
         }
     }
 
-    func platform(_ method: String, url: URL? = nil) async throws {
+    func platform(_ method: String, url: URL? = nil) async throws -> Bool {
         nextID += 1
         let id = nextID
-        try await withCheckedThrowingContinuation { continuation in
+        return try await withCheckedThrowingContinuation { continuation in
             pending[id] = continuation
             send(PlatformEnvelope(id: id, method: method, url: url?.absoluteString, operationID: automatedOperationID))
         }
@@ -101,7 +116,7 @@ final class Host {
             if request.command == "platformReply" {
                 guard let continuation = pending.removeValue(forKey: request.id) else { return }
                 if let error = request.error { continuation.resume(throwing: HostError.message(error)) }
-                else { continuation.resume() }
+                else { continuation.resume(returning: request.value ?? false) }
                 return
             }
             guard commands[request.id] == nil else { return }
@@ -167,13 +182,17 @@ final class Host {
                 guard CodexClient.isSafeSignInURL(url) else {
                     throw HostError.message("不支持此登录地址。")
                 }
-                try await platform("openBrowser", url: url)
+                _ = try await platform("openBrowser", url: url)
             })
             let model = AccountController(
                 store: store,
                 codex: codex,
                 switchService: SwitchService(desktop: DesktopAdapter(host: self), store: store, codex: CredentialIdentity()),
-                subscriptionClient: LiveSubscriptionClient()
+                subscriptionClient: LiveSubscriptionClient(),
+                automaticSwitchAllowed: { [weak self] in
+                    guard let self, !self.batchActive else { return false }
+                    return (try? await self.platform("canAutoSwitch")) ?? false
+                }
             )
             controller = model
             await model.start()
@@ -182,6 +201,10 @@ final class Host {
             model.onLowUsage = { [weak self] title, message in
                 self?.send(LowUsageEnvelope(title: title, message: message))
             }
+            model.onAutomationNotification = { [weak self] title, message in
+                self?.send(NotificationEnvelope(title: title, message: message))
+            }
+            model.onSwitchFinished = { [weak self] in self?.send(SwitchFinishedEnvelope()) }
             sendSnapshot(forceStrings: true)
             await model.startBackgroundUsageRefresh()
             return
@@ -194,9 +217,11 @@ final class Host {
         case "beginBatch":
             guard !batchActive, !model.isAddingAccount, !model.isMutating else { throw HostError.message("已有账号操作正在进行。") }
             batchActive = true
+            model.automaticSwitchSuspended = true
         case "endBatch":
             guard automatedOperationID == nil else { throw HostError.message("请等待登录清理完成。") }
             batchActive = false
+            model.automaticSwitchSuspended = false
         case "cancelAutomated":
             if let operationID = request.operationID, operationID == automatedOperationID { commands[operationID]?.cancel() }
         case "refresh": model.refreshWeeklyUsage()
@@ -231,6 +256,14 @@ final class Host {
         case "autoReset":
             guard let value = request.value else { throw HostError.message("缺少设置值。") }
             await model.setAutoResetEnabled(value)
+        case "autoSwitch":
+            guard let value = request.autoSwitch,
+                  let window = StatusBarUsageWindow(rawValue: value.window),
+                  let strategy = AutoSwitchStrategy(rawValue: value.strategy) else {
+                throw HostError.message("自动切换设置无效。")
+            }
+            try await model.setAutoSwitchSettings(AutoSwitchSettings(enabled: value.enabled, window: window,
+                                                                   threshold: value.threshold, strategy: strategy))
         case "statusBarUsageWindow":
             guard let raw = request.language, let window = StatusBarUsageWindow(rawValue: raw) else {
                 throw HostError.message("状态栏用量周期无效。")

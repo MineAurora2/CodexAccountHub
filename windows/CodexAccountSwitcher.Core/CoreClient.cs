@@ -26,7 +26,7 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
         [property: JsonPropertyName("language")] string? Language = null,
         [property: JsonPropertyName("error")] string? Error = null,
         [property: JsonPropertyName("organization")] OrganizationChange? Organization = null,
-        int? OperationID = null, string? ExpectedEmail = null);
+        int? OperationID = null, string? ExpectedEmail = null, AutoSwitchPreferences? AutoSwitch = null);
     private readonly Process process;
     private readonly SynchronizationContext context;
     private readonly SemaphoreSlim writeLock = new(1);
@@ -36,15 +36,28 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     private readonly Task stderr;
     private readonly DesktopController desktop = new(ct => DesktopController.DiscoverAsync(ct), allowMissingInstallation: true);
     private readonly string dataPath;
+    private readonly Func<bool> autoContinueDesktopSessions;
+    private readonly Func<bool> autoSwitchAllowed;
+    private readonly DesktopSessionRecovery sessionRecovery;
     private int nextID;
     private int disposing;
     public AccountSnapshot State { get; private set; } = AccountSnapshot.Empty;
+    public string? DesktopResumeStatus => sessionRecovery.Status;
+    public ApplicationLog MessageLog { get; }
     public event Action? Changed;
     public event Action<string, string>? LowUsage;
+    public event Action<string, string>? Notification;
 
-    public CoreClient(string hostPath, string dataPath, string? activeHome = null)
+    public CoreClient(string hostPath, string dataPath, string? activeHome = null, Func<bool>? autoContinueDesktopSessions = null,
+        Func<bool>? autoSwitchAllowed = null, ApplicationLog? messageLog = null)
     {
         this.dataPath = dataPath;
+        MessageLog = messageLog ?? new ApplicationLog(dataPath);
+        this.autoContinueDesktopSessions = autoContinueDesktopSessions ?? (() => false);
+        this.autoSwitchAllowed = autoSwitchAllowed ?? (() => false);
+        var codexHome = Path.GetFullPath(activeHome ?? Environment.GetEnvironmentVariable("CODEX_HOME")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"));
+        sessionRecovery = new DesktopSessionRecovery(codexHome, new DesktopResumeTransport(codexHome));
         context = SynchronizationContext.Current ?? new SynchronizationContext();
         var start = new ProcessStartInfo(hostPath) {
             UseShellExecute = false, CreateNoWindow = true,
@@ -65,9 +78,18 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     }
 
     public Task InitializeAsync() => SendAsync(id => new HostCommand(id, "initialize"));
-    public Task CommandAsync(string command, Guid? accountID = null, bool? value = null, string? language = null,
+    public async Task CommandAsync(string command, Guid? accountID = null, bool? value = null, string? language = null,
         Guid? targetAccountID = null)
-        => SendAsync(id => new HostCommand(id, command, AccountID: accountID, TargetAccountID: targetAccountID, Value: value, Language: language));
+    {
+        if (command == "switch") sessionRecovery.Reset();
+        try { await SendAsync(id => new HostCommand(id, command, AccountID: accountID, TargetAccountID: targetAccountID, Value: value, Language: language)); }
+        finally {
+            if (command == "switch") {
+                sessionRecovery.DiscardPending();
+                context.Post(_ => Changed?.Invoke(), null);
+            }
+        }
+    }
 
     public Task OrganizeAsync(OrganizationChange change)
         => SendAsync(id => new HostCommand(id, "organize", Organization: change));
@@ -77,6 +99,9 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
 
     public Task SetLowUsageThresholdAsync(int? threshold)
         => SendAsync(id => new HostCommand(id, "lowUsageThreshold", LowUsageThreshold: threshold));
+
+    public Task SetAutoSwitchSettingsAsync(AutoSwitchPreferences settings)
+        => SendAsync(id => new HostCommand(id, "autoSwitch", AutoSwitch: settings));
 
     private async Task<JsonElement> SendAsync(Func<int, HostCommand> buildCommand)
     {
@@ -114,14 +139,35 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
                         context.Post(_ => {
                             if (state.Strings == null || state.Strings.Count == 0)
                                 state = state with { Strings = State.Strings };
+                            var previousAccountID = State.ActiveAccountID;
                             State = state;
+                            if (previousAccountID != state.ActiveAccountID && state.ActiveAccountID is { } activeID)
+                                MessageLog.Add("账号", "当前账号：" + (state.Accounts.FirstOrDefault(row => row.Profile.Id == activeID)?.DisplayTitle ?? activeID.ToString()));
+                            MessageLog.RecordState("automaticSwitch", "自动切换", state.AutomaticSwitchStatus);
+                            MessageLog.RecordState("backendError", "后台", state.Error);
+                            foreach (var row in state.Accounts) {
+                                MessageLog.RecordState("usage-" + row.Profile.Id, "额度查询", row.UsageError == null ? null : row.DisplayTitle + "：" + row.UsageError);
+                                MessageLog.RecordState("subscription-" + row.Profile.Id, "订阅查询", row.SubscriptionView?.RefreshError == null ? null : row.DisplayTitle + "：" + row.SubscriptionView.RefreshError);
+                            }
                             Changed?.Invoke();
                         }, null);
                         break;
                     case "lowUsage":
                         var title = message.GetProperty("title").GetString() ?? throw new IOException("缺少通知标题。");
                         var text = message.GetProperty("message").GetString() ?? throw new IOException("缺少通知内容。");
+                        MessageLog.Add("额度提醒", title + "：" + text);
                         context.Post(_ => LowUsage?.Invoke(title, text), null);
+                        break;
+                    case "notification":
+                        var notificationTitle = message.GetProperty("title").GetString() ?? "账号自动切换";
+                        var notificationMessage = message.GetProperty("message").GetString() ?? "";
+                        MessageLog.Add("系统通知", notificationTitle + "：" + notificationMessage);
+                        context.Post(_ => Notification?.Invoke(notificationTitle, notificationMessage), null);
+                        break;
+                    case "switchFinished":
+                        sessionRecovery.DiscardPending();
+                        MessageLog.RecordState("desktopResume", "会话恢复", sessionRecovery.Status);
+                        context.Post(_ => Changed?.Invoke(), null);
                         break;
                     case "completed":
                         if (pending.TryRemove(message.GetProperty("id").GetInt32(), out var completion)) {
@@ -140,7 +186,7 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
         finally {
             foreach (var completion in pending.Values) completion.TrySetException(failure);
             if (!lifetime.IsCancellationRequested)
-                context.Post(_ => { State = State with { Error = failure.Message }; Changed?.Invoke(); }, null);
+                context.Post(_ => { State = State with { Error = failure.Message }; MessageLog.RecordState("backendError", "后台", failure.Message); Changed?.Invoke(); }, null);
             lifetime.Cancel();
         }
     }
@@ -148,6 +194,7 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     private async Task HandlePlatformAsync(JsonElement message)
     {
         string? error = null;
+        bool? value = null;
         try {
             switch (message.GetProperty("method").GetString()) {
                 case "openBrowser":
@@ -162,15 +209,29 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
                 case "closeDesktop":
                     // Reject an unavailable proxy before stopping Desktop or changing credentials.
                     await NetworkProxy.Current.CheckListenerAsync(lifetime.Token);
+                    sessionRecovery.Reset();
+                    if (autoContinueDesktopSessions()) await sessionRecovery.CaptureAsync(lifetime.Token);
+                    MessageLog.RecordState("desktopResume", "会话恢复", sessionRecovery.Status);
                     await desktop.CloseAsync(lifetime.Token);
+                    break;
+                case "canAutoSwitch":
+                    var eligibility = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    context.Post(_ => {
+                        try { eligibility.TrySetResult(autoSwitchAllowed()); }
+                        catch (Exception ex) { eligibility.TrySetException(ex); }
+                    }, null);
+                    value = await eligibility.Task.WaitAsync(lifetime.Token) && await desktop.IsRunningAsync(lifetime.Token);
                     break;
                 case "reopenDesktop":
                     await desktop.OpenAsync(lifetime.Token);
+                    await sessionRecovery.ResumeAsync(lifetime.Token);
+                    MessageLog.RecordState("desktopResume", "会话恢复", sessionRecovery.Status);
+                    context.Post(_ => Changed?.Invoke(), null);
                     break;
                 default: throw new IOException("未知的系统操作。");
             }
         } catch (Exception ex) { error = ex.Message; }
-        try { await WriteAsync(new HostCommand(message.GetProperty("id").GetInt32(), "platformReply", Error: error)); }
+        try { await WriteAsync(new HostCommand(message.GetProperty("id").GetInt32(), "platformReply", Error: error, Value: value)); }
         catch (Exception) when (lifetime.IsCancellationRequested || process.HasExited) { }
     }
 

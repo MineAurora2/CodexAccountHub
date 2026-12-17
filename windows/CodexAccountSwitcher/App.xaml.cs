@@ -36,6 +36,8 @@ public partial class App : Application
     private int? trayIconPercent;
     private CoreClient? client;
     private NativeSettings? native;
+    private ApplicationLog? messageLog;
+    internal static Forms.ToolTipIcon NotificationIcon => Forms.ToolTipIcon.Info;
     private MainWindow? window;
     private DispatcherTimer? updates;
     private bool exiting;
@@ -51,6 +53,7 @@ public partial class App : Application
         try {
             var dataPath = Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_HOME")
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Codex Account Switcher");
+            messageLog = new ApplicationLog(dataPath);
             var updatesRoot = Path.Combine(dataPath, "updates");
             var cleanupStagingDir = ArgValue(e.Args, "--cleanup-update");
             var cleanupWaitPid = int.TryParse(ArgValue(e.Args, "--wait-pid"), out var parsedWaitPid) ? parsedWaitPid : (int?)null;
@@ -74,8 +77,12 @@ public partial class App : Application
 
             ApplyTheme();
             NetworkProxy.Load(dataPath);
-            client = new CoreClient(HostRuntime.Resolve(Assembly.GetExecutingAssembly()), dataPath);
             native = new NativeSettings();
+            client = new CoreClient(HostRuntime.Resolve(Assembly.GetExecutingAssembly()), dataPath,
+                autoContinueDesktopSessions: () => native.AutoContinueDesktopSessions,
+                autoSwitchAllowed: () => !exiting && !updatingRestart && native.IsInstalling == false
+                    && window?.IsAutomationBlocked != true, messageLog: messageLog);
+            messageLog.Add("应用", "账号切换器已启动。" );
             native.InitializeLaunchAtLogin();
             var launchedInBackground = e.Args.Contains("--background");
             var restartHooks = new UpdateRestartHooks(TryBeginUpdateRestart, CancelUpdateRestartReservation, CompleteUpdateRestartAsync);
@@ -100,6 +107,7 @@ public partial class App : Application
             };
             client.Changed += RefreshTray;
             client.LowUsage += ShowLowUsageNotification;
+            client.Notification += ShowLowUsageNotification;
             _ = window.CheckStartupProxyAsync(startupProxyCancellation.Token);
             await client.InitializeAsync();
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -109,7 +117,8 @@ public partial class App : Application
             updates.Start();
             if (native.AutomaticallyCheckUpdates) _ = native.CheckUpdatesAsync();
         } catch (Exception ex) {
-            MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Error);
+            messageLog?.Add("应用", ex.Message);
+            MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Information);
             await QuitAsync();
         }
     }
@@ -117,6 +126,8 @@ public partial class App : Application
     private async Task ApplyUpdateModeAsync(string[] args)
     {
         try {
+            messageLog ??= new ApplicationLog(Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_HOME")
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Codex Account Switcher"));
             var stagedExePath = Environment.ProcessPath;
             var target = ArgValue(args, "--target");
             var staging = ArgValue(args, "--staging");
@@ -130,7 +141,8 @@ public partial class App : Application
             await WindowsUpdater.ApplyUpdateAsync(stagedExePath, target, parentPid, staging, relaunchInBackground);
             Shutdown(0);
         } catch (Exception ex) {
-            MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Error);
+            messageLog?.Add("更新", ex.Message);
+            MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown(1);
         }
     }
@@ -169,6 +181,7 @@ public partial class App : Application
         if (client != null) {
             client.Changed -= RefreshTray;
             client.LowUsage -= ShowLowUsageNotification;
+            client.Notification -= ShowLowUsageNotification;
             await client.DisposeAsync();
             client = null;
         }
@@ -196,7 +209,7 @@ public partial class App : Application
     private void ShowLowUsageNotification(string title, string message)
     {
         if (exiting || string.IsNullOrEmpty(message)) return;
-        tray?.ShowBalloonTip(0, title, message, Forms.ToolTipIcon.Warning);
+        tray?.ShowBalloonTip(0, title, message, NotificationIcon);
     }
 
     private void RefreshTray()
@@ -286,6 +299,12 @@ public partial class App : Application
             await core.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(30));
             if (core.State.Text("manage") != "管理账号" || !core.State.Settings.ShowsFiveHourUsage)
                 throw new IOException("首次运行必须显示中文文案和 5 小时用量。");
+            if (core.State.Settings.EffectiveAutoSwitch != new AutoSwitchPreferences())
+                throw new IOException("自动切换必须默认关闭、5 小时、5% 和额度优先。");
+            await core.SetAutoSwitchSettingsAsync(new(false, "weekly", 7, "sequential")).WaitAsync(TimeSpan.FromSeconds(10));
+            core.MessageLog.Add("自检", "内置消息日志检查通过。" );
+            if (!new ApplicationLog(Path.Combine(root, "data")).Read().Any(entry => entry.Message == "内置消息日志检查通过。"))
+                throw new IOException("消息日志未正确保存。");
             await core.CommandAsync("fiveHour", value: true).WaitAsync(TimeSpan.FromSeconds(10));
             if (!File.Exists(Path.Combine(root, "data", "settings.json"))) throw new IOException("Shared settings were not persisted.");
             if (File.Exists(Path.Combine(root, "active", "auth.json"))) throw new IOException("Empty startup created an unexpected credential.");

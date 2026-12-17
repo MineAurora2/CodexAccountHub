@@ -88,6 +88,11 @@ public sealed class NativeSettings
         get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("AlwaysOnTop") is int number && number != 0; }
         set { using var key = Registry.CurrentUser.CreateSubKey(settingsKey); key.SetValue("AlwaysOnTop", value ? 1 : 0); }
     }
+    public bool AutoContinueDesktopSessions
+    {
+        get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("AutoContinueDesktopSessions") is int number && number != 0; }
+        set { using var key = Registry.CurrentUser.CreateSubKey(settingsKey); key.SetValue("AutoContinueDesktopSessions", value ? 1 : 0); }
+    }
     public AvailableWindowsUpdate? AvailableUpdate { get; private set; }
     public bool IsChecking { get; private set; }
     public bool IsInstalling { get; private set; }

@@ -198,7 +198,9 @@ public sealed partial class MainWindow
                     row.Children.Add(Button(O("organization_rename", "改名"), () => EditCategory(kind, item)));
                     row.Children.Add(Button(O("organization_delete", "删除"), async () => {
                         var count = State.Accounts.Count(a => kind == "tag" ? (a.Profile.TagIDs ?? []).Contains(item.Id) : a.Profile.GroupID == item.Id);
-                        if (MessageBox.Show(this, $"删除“{item.Name}”？影响 {count} 个账号，账号将被保留。", O("organization_delete_category", "删除分类"), MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+                        var confirmation = $"删除“{item.Name}”？影响 {count} 个账号，账号将被保留。";
+                        messageLog.Add("分类管理", confirmation);
+                        if (MessageBox.Show(this, confirmation, O("organization_delete_category", "删除分类"), MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
                         await ChangeCategory(new("delete", kind, item.Id));
                     }));
                 }

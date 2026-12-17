@@ -17,6 +17,12 @@
 
 `statusBarUsageWindow` 命令仍使用请求中的 `language` 字段传递 `fiveHour` 或 `weekly`，此字段用于用量周期，不代表界面语言。
 
+## 自动切换协议
+
+`autoSwitch` 命令通过同名对象一次提交 `enabled`、`window`（`fiveHour` / `weekly`）、`threshold`（0～99）和 `strategy`（`quotaPriority` / `resetPriority` / `sequential`）。后台验证后原子保存；快照的 `settings.autoSwitch` 返回有效配置，`automaticSwitchStatus` 返回主页状态。缺少新字段的旧设置采用默认关闭、5 小时、5%、额度优先。
+
+后台以 `canAutoSwitch` 平台请求查询客户端是否运行、是否处于更新或退出等阻塞状态；Windows 通过 `platformReply.value` 返回布尔值。旧平台操作不需要返回值。通用 `notification` 消息带 `title` / `message`，由 Windows 托盘显示。`switchFinished` 在手动或自动切换事务结束时发送，Windows 据此清理尚未消费的会话恢复计划，覆盖失败路径。批量锁会同时暂停核心自动切换。
+
 ## 批量自动登录协议
 
 Windows 通过 `beginBatch` / `endBatch` 持有批量任务锁。任务期间后台拒绝其他添加、登记、切换、移除及分类修改，允许状态与用量查询。

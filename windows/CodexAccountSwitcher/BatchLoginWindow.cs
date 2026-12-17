@@ -62,7 +62,7 @@ internal sealed class BatchLoginWindow : Window
         resume.Click += (_, _) => { paused?.TrySetResult(); automation.ContinueAutomated(); };
         skip.Click += (_, _) => { skipped = true; current?.Cancel(); };
         cancel.Click += (_, _) => batch?.Cancel();
-        Closing += (_, e) => { if (batch != null) { closeRequested = true; batch.Cancel(); e.Cancel = true; status.Text = "正在取消并清理登录任务…"; } };
+        Closing += (_, e) => { if (batch != null) { closeRequested = true; batch.Cancel(); e.Cancel = true; SetStatus("正在取消并清理登录任务…"); } };
         Closed += (_, _) => { input.Clear(); rows = []; results.Clear(); };
     }
 
@@ -73,7 +73,7 @@ internal sealed class BatchLoginWindow : Window
         results.Clear();
         foreach (var row in rows) results.Add($"第 {row.Line} 行  {row.Email}  —  {row.Status}");
         var valid = rows.Count(row => row.Credential != null);
-        status.Text = $"共 {rows.Count} 行，可登录 {valid} 个；密码和密钥已隐藏。";
+        SetStatus($"共 {rows.Count} 行，可登录 {valid} 个；密码和密钥已隐藏。");
         start.IsEnabled = valid > 0;
     }
 
@@ -98,6 +98,7 @@ internal sealed class BatchLoginWindow : Window
                 void Update(string message) {
                     if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(() => Update(message))); return; }
                     results[position] = $"第 {row.Line} 行  {row.Email}  —  {message}";
+                    accounts.MessageLog?.Add("批量登录", results[position]);
                     status.Text = $"正在处理 {position + 1}/{rows.Count}：{row.Email} · {message}";
                 }
                 using var accountCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -122,7 +123,7 @@ internal sealed class BatchLoginWindow : Window
                         skip.IsEnabled = false;
                         stopped = true;
                         Update((result.LoginSaved ? "账号已添加，登录资料已保存" : "账号已添加，登录资料保存失败") + "；浏览器资料清理失败，队列已停止");
-                        status.Text = "账号已添加，但浏览器资料清理失败。队列已停止，请关闭登录浏览器后重试。";
+                        SetStatus("账号已添加，但浏览器资料清理失败。队列已停止，请关闭登录浏览器后重试。");
                         break;
                     }
                 } catch (OperationCanceledException) { Update(skipped && !ct.IsCancellationRequested ? "已跳过" : "已取消"); }
@@ -132,7 +133,7 @@ internal sealed class BatchLoginWindow : Window
                     if (ex.Code is "network" or "rateLimited" or "browserMissing" or "browserStart") {
                         skip.IsEnabled = false;
                         paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                        status.Text = ex.Message + "；处理后点击“继续检查”继续下一账号。";
+                        SetStatus(ex.Message + "；处理后点击“继续检查”继续下一账号。");
                         await paused.Task.WaitAsync(ct); paused = null;
                     }
                 } catch (Exception) {
@@ -145,13 +146,13 @@ internal sealed class BatchLoginWindow : Window
                     if (rows is LoginImportRow[] mutable) mutable[index] = row with { Credential = null };
                 }
             }
-            if (!stopped) status.Text = ct.IsCancellationRequested ? "批量登录已取消，已完成的账号保留。" : "批量登录已结束，请查看逐条结果。";
-        } catch (OperationCanceledException) { status.Text = "批量登录已取消，已完成的账号保留。"; }
-        catch (Exception) { status.Text = "无法执行批量登录，请检查是否有其他账号操作正在进行。"; }
+            if (!stopped) SetStatus(ct.IsCancellationRequested ? "批量登录已取消，已完成的账号保留。" : "批量登录已结束，请查看逐条结果。");
+        } catch (OperationCanceledException) { SetStatus("批量登录已取消，已完成的账号保留。"); }
+        catch (Exception) { SetStatus("无法执行批量登录，请检查是否有其他账号操作正在进行。"); }
         finally {
             if (acquired) {
                 try { await automation.EndBatchAsync(); }
-                catch (Exception) { status.Text = "登录任务清理失败，请重启软件后再操作账号。"; }
+                catch (Exception) { SetStatus("登录任务清理失败，请重启软件后再操作账号。"); }
             }
             batch.Dispose(); batch = null; current = null; paused = null; rows = [];
             cancel.IsEnabled = resume.IsEnabled = skip.IsEnabled = false;
@@ -160,6 +161,8 @@ internal sealed class BatchLoginWindow : Window
             if (closeRequested) Close();
         }
     }
+
+    private void SetStatus(string message) { status.Text = message; accounts.MessageLog?.Add("批量登录", message); }
 
     private static bool IsRetryable(string code) => code is "oauthFailed" or "timeout" or "automation"
         or "browserClosed" or "backendClosed" or "backendRejected" or "loginRejected"

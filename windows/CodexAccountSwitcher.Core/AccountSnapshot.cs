@@ -121,8 +121,15 @@ public sealed record AccountRow(
         : Profile.PreferredTitle;
 }
 
+public sealed record AutoSwitchPreferences(bool Enabled = false, string Window = "fiveHour", int Threshold = 5,
+    string Strategy = "quotaPriority");
 public sealed record Preferences(bool ShowsMenuBarPercentage = true, bool ShowsFiveHourUsage = true,
-    string StatusBarUsageWindow = "fiveHour", bool AutoResetEnabled = false, int? LowUsageThreshold = null);
+    string StatusBarUsageWindow = "fiveHour", bool AutoResetEnabled = false, int? LowUsageThreshold = null,
+    AutoSwitchPreferences? AutoSwitch = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AutoSwitchPreferences EffectiveAutoSwitch => AutoSwitch ?? new();
+}
 public sealed record AccountSnapshot(
     AccountRow[] Accounts,
     Guid? ActiveAccountID,
@@ -134,7 +141,7 @@ public sealed record AccountSnapshot(
     Dictionary<string, string>? Strings,
     int? ActiveRemainingPercent = null,
     string? ActiveUsageWindow = null,
-    AccountCategory[]? Tags = null, AccountCategory[]? Groups = null)
+    AccountCategory[]? Tags = null, AccountCategory[]? Groups = null, string? AutomaticSwitchStatus = null)
 {
     public static AccountSnapshot Empty { get; } = new([], null, new(), false, false, true, null, []);
     public string Text(string key) => Strings != null && Strings.TryGetValue(key, out var value) ? value : key;
@@ -144,10 +151,13 @@ public sealed record AccountSnapshot(
 public interface IAccountClient
 {
     AccountSnapshot State { get; }
+    string? DesktopResumeStatus => null;
+    ApplicationLog? MessageLog => null;
     event Action? Changed;
     Task OrganizeAsync(OrganizationChange change);
     Task SetAccountNoteAsync(Guid accountID, string note);
     Task SetLowUsageThresholdAsync(int? threshold);
+    Task SetAutoSwitchSettingsAsync(AutoSwitchPreferences settings);
     Task CommandAsync(string command, Guid? accountID = null, bool? value = null, string? language = null,
         Guid? targetAccountID = null);
 }

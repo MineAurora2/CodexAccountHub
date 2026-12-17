@@ -184,6 +184,12 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
 
     public Task OpenAsync(CancellationToken cancellationToken) => OpenAsync(cancellationToken, normalLaunch: false);
 
+    public async Task<bool> IsRunningAsync(CancellationToken ct)
+    {
+        try { return CountRunningProcesses(await discover(ct)) > 0; }
+        catch (FileNotFoundException) { return false; }
+    }
+
     public Task OpenNormallyAsync(CancellationToken cancellationToken) => OpenAsync(cancellationToken, normalLaunch: true);
 
     private async Task OpenAsync(CancellationToken cancellationToken, bool normalLaunch)

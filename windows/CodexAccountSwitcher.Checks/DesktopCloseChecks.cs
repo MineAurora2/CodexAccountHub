@@ -8,6 +8,8 @@ internal static class DesktopCloseChecks
 {
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetApplicationUserModelId(IntPtr process, ref uint length, IntPtr appId);
 
     public static async Task<int> RunAsync(string fixtureExecutable, bool verifyInstalledPackage = true)
     {
@@ -275,11 +277,20 @@ internal static class DesktopCloseChecks
         try { installation = await DesktopController.DiscoverAsync(); }
         catch (FileNotFoundException) { return; }
         if (installation.AppUserModelId is null) return;
+        var sawDirectLaunch = false;
         foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(installation.Executable)))
         {
             try
             {
                 if (!string.Equals(process.MainModule?.FileName, installation.Executable, StringComparison.OrdinalIgnoreCase)) continue;
+                uint identityLength = 0;
+                if (GetApplicationUserModelId(process.Handle, ref identityLength, IntPtr.Zero) == 15703) {
+                    // Proxy launch runs the manifest EXE directly; Windows may assign no AUMID.
+                    Require(DesktopController.MatchesInstallation(process, installation),
+                        "A directly launched Store executable must match by its exact path.");
+                    sawDirectLaunch = true;
+                    continue;
+                }
                 var oldPackagePath = Path.Combine(Path.GetTempPath(), "old-store-version", Path.GetFileName(installation.Executable));
                 Require(DesktopController.MatchesInstallation(process, new DesktopInstallation(oldPackagePath, installation.AppUserModelId)),
                     "A running packaged Codex process should still match after its package path changes.");
@@ -288,6 +299,7 @@ internal static class DesktopCloseChecks
             }
             finally { process.Dispose(); }
         }
+        if (sawDirectLaunch) Console.WriteLine("PASS: directly launched Store EXE has no package application identity and matches by exact path (read-only check).");
     }
 
     private static Process? FindFixture(string executable)

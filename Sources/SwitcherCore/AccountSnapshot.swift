@@ -23,6 +23,7 @@ public struct AccountSnapshot: Encodable, Sendable {
     public let activeIdentityConfirmed: Bool
     public let error: String?
     public let strings: [String: String]?
+    public let automaticSwitchStatus: String?
 }
 
 extension AccountController {
@@ -51,7 +52,8 @@ extension AccountController {
             isAddingAccount: isAddingAccount,
             activeIdentityConfirmed: activeIdentityConfirmed,
             error: visibleError.map { $0.messageKey.map(text) ?? $0.message },
-            strings: includeStrings ? L10n.allStrings() : nil
+            strings: includeStrings ? L10n.allStrings() : nil,
+            automaticSwitchStatus: automaticSwitchStatus
         )
     }
 }
