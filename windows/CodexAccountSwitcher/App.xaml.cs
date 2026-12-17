@@ -112,15 +112,27 @@ public partial class App : Application
             await client.InitializeAsync();
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
             if (!launchedInBackground) window.OpenWindow();
-            updates = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
-            updates.Tick += async (_, _) => { if (native.AutomaticallyCheckUpdates) await native.CheckUpdatesAsync(); };
-            updates.Start();
-            if (native.AutomaticallyCheckUpdates) _ = native.CheckUpdatesAsync();
+            updates = new DispatcherTimer();
+            updates.Tick += async (_, _) => {
+                updates?.Stop();
+                await native.CheckUpdatesIfDueAsync();
+                ScheduleUpdateCheck();
+            };
+            native.UpdateScheduleChanged += ScheduleUpdateCheck;
+            ScheduleUpdateCheck();
         } catch (Exception ex) {
             messageLog?.Add("应用", ex.Message);
             MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Information);
             await QuitAsync();
         }
+    }
+
+    private void ScheduleUpdateCheck()
+    {
+        updates?.Stop();
+        if (exiting || updates == null || native?.NextAutomaticUpdateDelay() is not { } delay) return;
+        updates.Interval = delay > TimeSpan.Zero ? delay : TimeSpan.FromSeconds(1);
+        updates.Start();
     }
 
     private async Task ApplyUpdateModeAsync(string[] args)
@@ -176,6 +188,7 @@ public partial class App : Application
         startupProxyCancellation.Cancel();
         updates?.Stop();
         updates = null;
+        if (native != null) native.UpdateScheduleChanged -= ScheduleUpdateCheck;
         activationListener?.Unregister(null);
         activationListener = null;
         if (client != null) {

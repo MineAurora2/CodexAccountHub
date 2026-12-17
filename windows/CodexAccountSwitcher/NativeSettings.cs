@@ -14,6 +14,8 @@ namespace CodexAccountSwitcher;
 
 public sealed record UpdateRestartHooks(Func<bool> TryBegin, Action Cancel, Func<Task> Complete);
 
+public enum UpdateCheckFrequency { Hourly, Daily, Weekly, Never }
+
 public sealed class NativeSettings
 {
     private const string Key = @"Software\CodexAccountSwitcher";
@@ -26,6 +28,7 @@ public sealed class NativeSettings
     private readonly string publicKeySpkiBase64;
     private readonly string settingsKey;
     private readonly string runKey;
+    private readonly Func<DateTimeOffset> utcNow;
     private CancellationTokenSource? downloadCancellation;
 
     public NativeSettings()
@@ -41,7 +44,8 @@ public sealed class NativeSettings
         Func<string?>? currentProcessPath,
         string publicKeySpkiBase64,
         string settingsKey = Key,
-        string runKey = Run)
+        string runKey = Run,
+        Func<DateTimeOffset>? utcNow = null)
     {
         this.createHttpClient = createHttpClient ?? (timeout => NetworkProxy.Current.CreateHttpClient(timeout));
         this.canWriteToDirectory = canWriteToDirectory ?? WindowsUpdater.CanWriteToDirectory;
@@ -52,6 +56,7 @@ public sealed class NativeSettings
         this.publicKeySpkiBase64 = publicKeySpkiBase64;
         this.settingsKey = settingsKey;
         this.runKey = runKey;
+        this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
     }
 
     public string Version => typeof(NativeSettings).Assembly.GetName().Version!.ToString(3);
@@ -73,11 +78,50 @@ public sealed class NativeSettings
         // Persist an explicit opt-out, and refresh an enabled registration to the current EXE path.
         LaunchAtLogin = settings?.GetValue("LaunchAtLogin") is not int enabled || enabled != 0;
     }
-    public bool AutomaticallyCheckUpdates
+    public UpdateCheckFrequency UpdateFrequency
     {
-        get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("AutomaticallyCheckUpdates") is not int number || number != 0; }
-        set { using var key = Registry.CurrentUser.CreateSubKey(settingsKey); key.SetValue("AutomaticallyCheckUpdates", value ? 1 : 0); }
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(settingsKey);
+            if (key?.GetValue("UpdateCheckFrequency") is string saved
+                && Enum.TryParse<UpdateCheckFrequency>(saved, out var frequency) && Enum.IsDefined(frequency))
+                return frequency;
+            return key?.GetValue("AutomaticallyCheckUpdates") is int enabled && enabled == 0
+                ? UpdateCheckFrequency.Never : UpdateCheckFrequency.Hourly;
+        }
+        set
+        {
+            if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
+            using (var key = Registry.CurrentUser.CreateSubKey(settingsKey))
+            {
+                key.SetValue("UpdateCheckFrequency", value.ToString());
+                key.SetValue("AutomaticallyCheckUpdates", value == UpdateCheckFrequency.Never ? 0 : 1);
+            }
+            UpdateScheduleChanged?.Invoke();
+            Changed?.Invoke();
+        }
     }
+
+    internal TimeSpan? NextAutomaticUpdateDelay()
+    {
+        var interval = UpdateFrequency switch
+        {
+            UpdateCheckFrequency.Hourly => TimeSpan.FromHours(1),
+            UpdateCheckFrequency.Daily => TimeSpan.FromDays(1),
+            UpdateCheckFrequency.Weekly => TimeSpan.FromDays(7),
+            _ => (TimeSpan?)null,
+        };
+        if (interval == null) return null;
+        using var key = Registry.CurrentUser.OpenSubKey(settingsKey);
+        var now = utcNow().UtcTicks;
+        if (key?.GetValue("LastUpdateCheckUtc") is not long last || last <= 0 || last > now)
+            return TimeSpan.Zero;
+        var remaining = interval.Value - TimeSpan.FromTicks(now - last);
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+    }
+
+    internal Task CheckUpdatesIfDueAsync() => NextAutomaticUpdateDelay() == TimeSpan.Zero
+        ? CheckUpdatesAsync() : Task.CompletedTask;
     public bool CompactAccountView
     {
         get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("CompactAccountView") is int number && number != 0; }
@@ -100,15 +144,20 @@ public sealed class NativeSettings
     public bool CanCancelInstall => IsInstalling && downloadCancellation != null && DownloadPercent != null;
     public string? UpdateError { get; private set; }
     public event Action? Changed;
+    internal event Action? UpdateScheduleChanged;
 
     public async Task CheckUpdatesAsync()
     {
         if (IsChecking || IsInstalling) return;
         IsChecking = true;
         UpdateError = null;
-        Changed?.Invoke();
         try
         {
+            // Count failed attempts too, so an unavailable feed respects the selected interval.
+            using (var key = Registry.CurrentUser.CreateSubKey(settingsKey))
+                key.SetValue("LastUpdateCheckUtc", utcNow().UtcTicks, RegistryValueKind.QWord);
+            UpdateScheduleChanged?.Invoke();
+            Changed?.Invoke();
             using var http = createHttpClient(TimeSpan.FromSeconds(15));
             http.DefaultRequestHeaders.UserAgent.ParseAdd("CodexAccountHub/" + Version);
             var json = await http.GetStringAsync(WindowsUpdater.FeedUrl);

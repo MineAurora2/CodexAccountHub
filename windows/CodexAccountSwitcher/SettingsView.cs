@@ -227,7 +227,18 @@ public sealed partial class MainWindow
     private StackPanel UpdateSettings()
     {
         var settings = SettingsPanel(T("settings_updates"));
-        SettingsToggle(settings, T("automatically_check_updates"), native.AutomaticallyCheckUpdates, value => native.AutomaticallyCheckUpdates = value);
+        var frequencies = new[] { UpdateCheckFrequency.Hourly, UpdateCheckFrequency.Daily, UpdateCheckFrequency.Weekly, UpdateCheckFrequency.Never };
+        var frequency = TrackedComboBox(new[] { "一小时", "一天", "一周", "不检查" }, Array.IndexOf(frequencies, native.UpdateFrequency));
+        frequency.Width = 110;
+        AutomationProperties.SetName(frequency, "检查频率");
+        frequency.SelectionChanged += (_, _) => {
+            if (frequency.SelectedIndex < 0) return;
+            try { native.UpdateFrequency = frequencies[frequency.SelectedIndex]; }
+            catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
+        };
+        var frequencyRow = Pair(Text("检查频率"), frequency);
+        frequencyRow.Height = 44;
+        settings.Children.Add(frequencyRow);
         string hintText;
         Button check;
         if (native.IsInstalling) {
@@ -246,7 +257,12 @@ public sealed partial class MainWindow
                 updatesRoot));
             check.IsEnabled = !IsBusy && !State.IsAddingAccount;
         } else {
-            hintText = T(native.UpdateError ?? "update_check_hint");
+            hintText = native.UpdateError != null ? T(native.UpdateError) : native.UpdateFrequency switch {
+                UpdateCheckFrequency.Hourly => "每小时检查一次，有新版本时显示蓝点。",
+                UpdateCheckFrequency.Daily => "每天检查一次，有新版本时显示蓝点。",
+                UpdateCheckFrequency.Weekly => "每周检查一次，有新版本时显示蓝点。",
+                _ => "已关闭自动检查，仍可手动检查更新。",
+            };
             check = Button(T("check_for_updates"), async () => await native.CheckUpdatesAsync());
             check.IsEnabled = !native.IsChecking && !IsBusy;
         }

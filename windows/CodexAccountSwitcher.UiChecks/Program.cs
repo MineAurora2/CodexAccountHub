@@ -212,8 +212,24 @@ internal static partial class Program
                 "Settings must disclose real reset consumption and runtime requirements.");
             SelectSettingsTab(window, 3);
             Render(window, Path.Combine(output, "settings-updates-zh.png"));
-            Assert(All<CheckBox>(window).Any(toggle => AutomationName(toggle) == client.State.Text("automatically_check_updates")),
-                "Update preferences must remain available on their own tab.");
+            var updateFrequency = All<ComboBox>(window).Single(box => AutomationName(box) == "检查频率");
+            Assert(updateFrequency.Items.Cast<string>().SequenceEqual(new[] { "一小时", "一天", "一周", "不检查" })
+                && updateFrequency.SelectedItem as string == "一小时", "Update settings must offer all four frequencies and default to hourly.");
+            foreach (var choice in new[] { "一天", "一周", "不检查", "一小时" }) {
+                updateFrequency = All<ComboBox>(window).Single(box => AutomationName(box) == "检查频率");
+                updateFrequency.SelectedItem = choice;
+                window.Navigate("accounts"); window.Navigate("settings"); SelectSettingsTab(window, 3);
+                Assert(All<ComboBox>(window).Single(box => AutomationName(box) == "检查频率").SelectedItem as string == choice,
+                    "Update frequency must persist when the settings view is recreated.");
+                Assert(All<TextBlock>(window).Any(text => text.Text == (choice switch {
+                    "一天" => "每天检查一次，有新版本时显示蓝点。",
+                    "一周" => "每周检查一次，有新版本时显示蓝点。",
+                    "不检查" => "已关闭自动检查，仍可手动检查更新。",
+                    _ => "每小时检查一次，有新版本时显示蓝点。",
+                })), "Update hints must reflect the selected frequency.");
+                Assert(All<Button>(window).Single(button => AutomationName(button) == "检查更新").IsEnabled,
+                    "Manual update checks must stay available at every frequency.");
+            }
             SelectSettingsTab(window, 1);
             var draft = All<TextBox>(window).Single();
             draft.Text = "http://127.0.0.1:17890";
@@ -305,6 +321,7 @@ internal static partial class Program
             VerifyLogsUI(output);
             VerifyBackgroundRefresh(output);
             VerifyManualRefresh(output);
+            VerifyUpdateFrequencyAsync().GetAwaiter().GetResult();
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
             BatchLoginUiChecks.Run(client);
             Console.WriteLine("PASS: native taskbar window, focus persistence, compact home, full-row confirmation, management, immediate settings and optional five-hour usage.");
@@ -693,7 +710,7 @@ internal static partial class Program
                 _ => null,
                 uri => openedFallback = uri,
                 () => @"C:\Program Files\Codex\Codex.exe",
-                pubSpki);
+                pubSpki, settingsKey: UiRegistryRoot + @"\UpdateFlows");
             await readOnlySettings.CheckUpdatesAsync();
             Assert(readOnlySettings.AvailableUpdate != null, "Signed update manifest must populate AvailableUpdate.");
             await readOnlySettings.InstallUpdateAsync(
@@ -712,7 +729,7 @@ internal static partial class Program
                 _ => null,
                 _ => { },
                 () => @"C:\Writable\Codex.exe",
-                pubSpki);
+                pubSpki, settingsKey: UiRegistryRoot + @"\UpdateFlows");
             await tamperSettings.CheckUpdatesAsync();
             await tamperSettings.InstallUpdateAsync(
                 new UpdateRestartHooks(() => true, () => { }, () => Task.CompletedTask),
@@ -735,7 +752,7 @@ internal static partial class Program
                 _ => null,
                 _ => { },
                 () => @"C:\Writable\Codex.exe",
-                pubSpki);
+                pubSpki, settingsKey: UiRegistryRoot + @"\UpdateFlows");
             await cancelTarget.CheckUpdatesAsync();
             await cancelTarget.InstallUpdateAsync(
                 new UpdateRestartHooks(() => true, () => { }, () => Task.CompletedTask),
@@ -753,7 +770,7 @@ internal static partial class Program
                 _ => null,
                 _ => { },
                 () => @"C:\Writable\Codex.exe",
-                pubSpki);
+                pubSpki, settingsKey: UiRegistryRoot + @"\UpdateFlows");
             await refusedSettings.CheckUpdatesAsync();
             await refusedSettings.InstallUpdateAsync(
                 new UpdateRestartHooks(() => false, () => { }, () => { completed = true; return Task.CompletedTask; }),
@@ -770,7 +787,7 @@ internal static partial class Program
                 _ => throw new IOException("helper start blocked"),
                 _ => { },
                 () => @"C:\Writable\Codex.exe",
-                pubSpki);
+                pubSpki, settingsKey: UiRegistryRoot + @"\UpdateFlows");
             await helperFailSettings.CheckUpdatesAsync();
             await helperFailSettings.InstallUpdateAsync(
                 new UpdateRestartHooks(() => true, () => cancelledReservation = true, () => { completed = true; return Task.CompletedTask; }),
@@ -792,7 +809,7 @@ internal static partial class Program
                 psi => { helperArgs = [.. psi.ArgumentList]; return new Process(); },
                 _ => { },
                 () => @"C:\Writable\Codex.exe",
-                pubSpki);
+                pubSpki, settingsKey: UiRegistryRoot + @"\UpdateFlows");
             await handoffSettings.CheckUpdatesAsync();
             await handoffSettings.InstallUpdateAsync(
                 new UpdateRestartHooks(() => true, () => Assert(false, "Successful handoff must not cancel."), () => { handoffCompleted = true; return Task.CompletedTask; }),
