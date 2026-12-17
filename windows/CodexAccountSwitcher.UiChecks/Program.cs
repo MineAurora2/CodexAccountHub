@@ -30,12 +30,14 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        var output = Path.GetFullPath(args.FirstOrDefault() ?? Path.Combine("windows", "artifacts", "ui"));
+        var readme = args.FirstOrDefault() == "--readme";
+        var output = Path.GetFullPath((readme ? args.ElementAtOrDefault(1) : args.FirstOrDefault()) ?? Path.Combine("windows", "artifacts", "ui"));
         try {
             Directory.CreateDirectory(output);
             var app = new App(false); app.InitializeComponent();
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            if (readme) { GenerateReadmePosters(output); return 0; }
             var client = new FixtureClient();
             var simulatedNow = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.FromHours(8));
             var window = new MainWindow(client, native: FixtureSettings(), clock: () => simulatedNow);
