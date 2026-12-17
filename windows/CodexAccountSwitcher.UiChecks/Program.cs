@@ -20,8 +20,12 @@ using System.Windows.Threading;
 using CodexAccountSwitcher;
 using CodexAccountSwitcher.Core;
 
-internal static class Program
+internal static partial class Program
 {
+    private static readonly string UiRegistryRoot = @"Software\CodexAccountSwitcher.Tests\UI-" + Guid.NewGuid().ToString("N");
+    private static NativeSettings FixtureSettings(string name = "Default") => new(null, null, null, null, null,
+        WindowsUpdater.PublicKeySpkiBase64, UiRegistryRoot + @"\" + name, UiRegistryRoot + @"\Run");
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -33,7 +37,7 @@ internal static class Program
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             var client = new FixtureClient();
             var simulatedNow = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.FromHours(8));
-            var window = new MainWindow(client, clock: () => simulatedNow);
+            var window = new MainWindow(client, native: FixtureSettings(), clock: () => simulatedNow);
             Assert(window.Icon != null, "The taskbar and title bar must use the packaged application logo.");
             using (var stream = Application.GetResourceStream(App.IconUri).Stream)
             using (var trayIcon = new System.Drawing.Icon(stream, 16, 16))
@@ -237,10 +241,11 @@ internal static class Program
             window.CloseForExit();
             Assert(closed, "Explicit application exit must release the window.");
             var customData = Path.Combine(Path.GetTempPath(), "switcher-ui-path-check-" + Guid.NewGuid().ToString("N"));
-            var customWindow = new MainWindow(client, dataPath: customData);
+            var customWindow = new MainWindow(client, native: FixtureSettings(), dataPath: customData);
             Assert(customWindow.DataPath == customData, "MainWindow must preserve the resolved custom dataPath.");
             customWindow.CloseForExit();
             VerifyHomeSearchUI(output);
+            VerifyCompactAccountView(output);
             VerifyOrganizationUI(output);
             VerifyTwoFactorUI(output);
             VerifyPlanBadges(output);
@@ -251,6 +256,7 @@ internal static class Program
             Console.WriteLine(output);
             return 0;
         } catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(UiRegistryRoot, false); }
     }
 
     private static void VerifyStartupSettingsUI(string output)
@@ -288,7 +294,7 @@ internal static class Program
         MainWindow? window = null;
         try {
             new NetworkProxy().Save(root); NetworkProxy.Load(root);
-            window = new MainWindow(new FixtureClient());
+            window = new MainWindow(new FixtureClient(), native: FixtureSettings());
             Render(window, Path.Combine(output, "startup-proxy-home.png"));
             var frame = new DispatcherFrame();
             Exception? failure = null;
@@ -306,14 +312,14 @@ internal static class Program
                     Assert(All<TextBlock>(window).Any(t => t.Text.Contains("ChatGPT HTTP 200")), "Settings must display the startup test result.");
                     window.CloseForExit();
 
-                    window = new MainWindow(new FixtureClient()); window.Show();
+                    window = new MainWindow(new FixtureClient(), native: FixtureSettings()); window.Show();
                     await window.CheckStartupProxyAsync(CancellationToken.None, _ => Task.FromException<string>(new IOException("fixture unavailable")));
                     window.UpdateLayout();
                     Assert(All<TextBlock>(window).Any(t => t.Text.Contains("启动代理检查失败：fixture unavailable")), "Proxy failure must be visible on the home page.");
                     Render(window, Path.Combine(output, "startup-proxy-failure-zh.png"));
                     window.CloseForExit();
 
-                    window = new MainWindow(new FixtureClient()); window.Show();
+                    window = new MainWindow(new FixtureClient(), native: FixtureSettings()); window.Show();
                     using var canceled = new CancellationTokenSource();
                     canceled.Cancel();
                     await window.CheckStartupProxyAsync(canceled.Token, token => Task.FromCanceled<string>(token));
@@ -322,7 +328,7 @@ internal static class Program
                     window.CloseForExit();
 
                     new NetworkProxy(Enabled: false).Save(root); NetworkProxy.Load(root);
-                    window = new MainWindow(new FixtureClient()); window.Show();
+                    window = new MainWindow(new FixtureClient(), native: FixtureSettings()); window.Show();
                     await window.CheckStartupProxyAsync(CancellationToken.None, _ => throw new Exception("A disabled proxy must never be tested."));
                     window.Navigate("settings"); window.UpdateLayout();
                     Assert(All<TextBlock>(window).Any(t => t.Text.Contains("已跳过启动检查")), "Disabled proxies must skip startup requests.");
@@ -348,7 +354,7 @@ internal static class Program
         var client = new FixtureClient();
         var original = client.State;
         var now = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.FromHours(8));
-        var window = new MainWindow(client, clock: () => now);
+        var window = new MainWindow(client, native: FixtureSettings(), clock: () => now);
         try {
             foreach (var page in new[] { "accounts", "manage" }) {
                 foreach (var plan in new[] { "free", " PLUS ", "pro", "business", "", "failed", "stale" }) {
@@ -389,7 +395,7 @@ internal static class Program
     {
         var now = DateTimeOffset.FromUnixTimeSeconds(29);
         var client = new FixtureClient();
-        var main = new MainWindow(client, clock: () => now);
+        var main = new MainWindow(client, native: FixtureSettings(), clock: () => now);
         TwoFactorWindow Tool() => Application.Current.Windows.OfType<TwoFactorWindow>().Single();
         T Named<T>(Window window, string name) where T : FrameworkElement => All<T>(window).Single(c => c.Name == name);
         void Click(Window window, string name) => Named<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -475,7 +481,7 @@ internal static class Program
     private static void VerifyHomeSearchUI(string output)
     {
         var client = new FixtureClient();
-        var window = new MainWindow(client);
+        var window = new MainWindow(client, native: FixtureSettings());
         Button SearchButton() => All<Button>(window).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "搜索账号");
         void Click(string name) {
             window.UpdateLayout();
@@ -524,7 +530,7 @@ internal static class Program
             window.Navigate("manage"); window.Navigate("accounts"); window.UpdateLayout();
             Assert(All<TextBox>(window).Any() && !Highlighted(), "Page navigation must also preserve the expanded state.");
         } finally { window.CloseForExit(); }
-        var restarted = new MainWindow(new FixtureClient());
+        var restarted = new MainWindow(new FixtureClient(), native: FixtureSettings());
         try {
             restarted.Show(); restarted.UpdateLayout();
             Assert(!All<TextBox>(restarted).Any(), "A new window session defaults to collapsed search.");
@@ -537,7 +543,7 @@ internal static class Program
         var tag = Guid.NewGuid(); var group = Guid.NewGuid();
         client.State = client.State with { Tags = new[] { new AccountCategory(tag, "满血", true) }.Concat(new[] { "降智", "日抛", "试用" }.Select(name => new AccountCategory(Guid.NewGuid(), name, true))).ToArray(), Groups = [new(group, "工作组")],
             Accounts = client.State.Accounts.Select((r, i) => i == 0 ? r with { Profile = r.Profile with { TagIDs = [tag], GroupID = group } } : r).ToArray() };
-        var window = new MainWindow(client);
+        var window = new MainWindow(client, native: FixtureSettings());
         void Click(string name) {
             window.UpdateLayout();
             All<Button>(window).First(b => System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

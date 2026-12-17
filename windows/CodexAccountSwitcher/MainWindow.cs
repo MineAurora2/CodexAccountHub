@@ -205,6 +205,7 @@ public sealed partial class MainWindow : Window
             var commands = new StackPanel { Orientation = Orientation.Horizontal };
             commands.Children.Add(Button(T("manage"), () => Navigate("manage"), "\uE716"));
             commands.Children.Add(HomeSearchButton());
+            commands.Children.Add(CompactViewButton());
             var twoFactor = Button("2FA", OpenTwoFactorWindow);
             twoFactor.Margin = new Thickness(8, 0, 0, 0);
             twoFactor.ToolTip = "2FA 双因素认证码生成器";
@@ -319,6 +320,7 @@ public sealed partial class MainWindow : Window
         selectedAccounts.IntersectWith(State.Accounts.Select(a => a.Profile.Id));
         OrganizationToolbar(body, manage, rows);
         var list = new StackPanel();
+        var compact = !manage && native.CompactAccountView;
         var canReorder = manage && !batchMode && !query.HasFilter && query.Sort == AccountSort.Manual && State.Accounts.Length > 1;
         foreach (var row in rows) {
             var avatar = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(4), Background = B("Hover"),
@@ -326,11 +328,14 @@ public sealed partial class MainWindow : Window
             ((TextBlock)avatar.Child).HorizontalAlignment = HorizontalAlignment.Center;
             var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var active = row.Profile.Id == State.ActiveAccountID;
-            var title = row.DisplayTitle;
+            var title = compact ? CompactAccountTitle(row) : row.DisplayTitle;
             var name = Text(title, 14, bold: true);
-            name.ToolTip = title;
-            UIElement nameLine = row.Profile.LabeledEmail == null ? WithPlanBadge(name, row) : name;
-            if (manage) {
+            name.ToolTip = compact && !string.IsNullOrWhiteSpace(row.Profile.Note) ? title + "\n备注：" + row.Profile.Note.Trim() : title;
+            UIElement nameLine = compact || row.Profile.LabeledEmail == null ? WithPlanBadge(name, row) : name;
+            if (compact) {
+                details.Children.Add(nameLine);
+                details.Children.Add(CompactUsageLine(row));
+            } else if (manage) {
                 details.Children.Add(nameLine);
             } else {
                 var staleError = row.UsageStatus == "stale" && !string.IsNullOrEmpty(row.UsageError) ? row.UsageError : null;
@@ -361,15 +366,20 @@ public sealed partial class MainWindow : Window
                 }
                 details.Children.Add(accountInfo);
             }
-            if (row.Profile.LabeledEmail is { } email) {
+            if (!compact && row.Profile.LabeledEmail is { } email) {
                 var address = Text(email, 11, muted: true);
                 address.ToolTip = email;
                 details.Children.Insert(1, WithPlanBadge(address, row));
             }
-            CategoryBadges(details, row.Profile);
-            var grid = new Grid { MinHeight = manage ? 32 : 50 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) }); grid.ColumnDefinitions.Add(new ColumnDefinition());
-            grid.Children.Add(avatar); Grid.SetColumn(details, 1); grid.Children.Add(details);
+            if (!compact) CategoryBadges(details, row.Profile);
+            var grid = new Grid { MinHeight = compact ? 0 : manage ? 32 : 50 };
+            if (!compact) {
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+                grid.Children.Add(avatar);
+                Grid.SetColumn(details, 1);
+            }
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            grid.Children.Add(details);
             if (manage) {
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 UIElement action = active ? Text(T("active"), 11, muted: true) : Button("", () => { target = row; page = "remove"; Render(); }, "\uE74D");
@@ -429,6 +439,7 @@ public sealed partial class MainWindow : Window
                 list.Children.Add(item);
             } else {
                 var button = new Button { Content = grid, Style = (Style)FindResource("AccountRow"), Background = active ? B("Selected") : Brushes.Transparent, IsEnabled = !IsBusy };
+                if (compact) button.Padding = new Thickness(16, 8, 16, 8);
                 AutomationProperties.SetName(button, title);
                 button.Click += (_, _) => { if (!active) { target = row; page = "switch"; Render(); } };
                 var selection = new Border { Width = 3, Height = 24, Background = active ? B("Accent") : Brushes.Transparent,

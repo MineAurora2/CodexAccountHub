@@ -78,6 +78,11 @@ public sealed class NativeSettings
         get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("AutomaticallyCheckUpdates") is not int number || number != 0; }
         set { using var key = Registry.CurrentUser.CreateSubKey(settingsKey); key.SetValue("AutomaticallyCheckUpdates", value ? 1 : 0); }
     }
+    public bool CompactAccountView
+    {
+        get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("CompactAccountView") is int number && number != 0; }
+        set { using var key = Registry.CurrentUser.CreateSubKey(settingsKey); key.SetValue("CompactAccountView", value ? 1 : 0); }
+    }
     public AvailableWindowsUpdate? AvailableUpdate { get; private set; }
     public bool IsChecking { get; private set; }
     public bool IsInstalling { get; private set; }
