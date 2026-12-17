@@ -75,6 +75,7 @@ public sealed partial class MainWindow : Window
         Title = App.DisplayName; Width = 420; SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.SingleBorderWindow; ResizeMode = ResizeMode.CanMinimize;
         Background = B("Surface"); ShowInTaskbar = true;
+        Topmost = this.native.AlwaysOnTop;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         MaxHeight = SystemParameters.WorkArea.Height - 24;
         client.Changed += OnExternalChanged; this.native.Changed += OnExternalChanged;
@@ -192,7 +193,7 @@ public sealed partial class MainWindow : Window
         if (startupProxyError != null && page == "accounts") {
             var warning = Text(startupProxyError, 11, muted: true);
             warning.TextWrapping = TextWrapping.Wrap;
-            var row = Pair(warning, Button("网络代理", () => Navigate("settings")));
+            var row = Pair(warning, Button("网络代理", () => { selectedSettingsTab = 1; Navigate("settings"); }));
             row.Margin = new Thickness(20, 12, 20, 0);
             body.Children.Add(row);
         }
@@ -583,95 +584,6 @@ public sealed partial class MainWindow : Window
         activeComboBoxes.Add(box);
         return box;
     }
-    private void Settings(StackPanel body)
-    {
-        var settings = new StackPanel { Margin = new Thickness(20, 0, 20, 20) };
-        settings.Children.Add(Text(T("settings_general"), 14, bold: true));
-        void Toggle(string title, bool current, Action<bool> action) {
-            var toggle = new CheckBox { IsChecked = current, Content = title, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 9, 0, 9) };
-            AutomationProperties.SetName(toggle, title); toggle.Click += (_, _) => { try { action(toggle.IsChecked == true); } catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); } };
-            settings.Children.Add(toggle);
-        }
-        Toggle(T("launch_at_login"), native.LaunchAtLogin, value => native.LaunchAtLogin = value);
-        Toggle(T("show_tray_percentage"), State.Settings.ShowsMenuBarPercentage, value => _ = Run("percentage", value: value));
-        var usageWindows = new[] { "fiveHour", "weekly" };
-        var usageWindow = TrackedComboBox(new[] { T("five_hour"), T("weekly") }, State.Settings.StatusBarUsageWindow == "fiveHour" ? 0 : 1);
-        usageWindow.SelectionChanged += (_, _) => { if (usageWindow.SelectedIndex >= 0) _ = Run("statusBarUsageWindow", language: usageWindows[usageWindow.SelectedIndex]); };
-        var usageWindowRow = Pair(Text(T("status_bar_usage_window")), usageWindow);
-        usageWindowRow.Height = 48; settings.Children.Add(usageWindowRow);
-        Toggle(T("show_five_hour_usage"), State.Settings.ShowsFiveHourUsage, value => _ = Run("fiveHour", value: value));
-        var usageWindowHint = Text(T("status_bar_usage_window_hint"), 10.5, muted: true);
-        usageWindowHint.TextWrapping = TextWrapping.Wrap;
-        usageWindowHint.Margin = new Thickness(0, 0, 0, 6);
-        settings.Children.Add(usageWindowHint);
-        var proxyHeading = Text("网络代理", 14, bold: true);
-        proxyHeading.Margin = new Thickness(0, 20, 0, 0); settings.Children.Add(proxyHeading);
-        Toggle("启用 HTTP 代理", proxyDraftEnabled, value => proxyDraftEnabled = value);
-        var proxyAddress = new TextBox { Text = proxyDraftAddress, Margin = new Thickness(0, 4, 0, 8), Padding = new Thickness(6), IsEnabled = !IsBusy };
-        AutomationProperties.SetName(proxyAddress, "代理地址");
-        proxyAddress.TextChanged += (_, _) => proxyDraftAddress = proxyAddress.Text;
-        settings.Children.Add(proxyAddress);
-        var proxyHint = Text("用于本软件、登录浏览器和 Codex 客户端。仅本机回调不走代理；修改后需保存并重启本软件。", 10.5, muted: true);
-        proxyHint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(proxyHint);
-        var proxyButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 8) };
-        var testProxy = Button("测试代理", async () => await TestProxyAsync());
-        testProxy.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling && !startupProxyChecking;
-        proxyButtons.Children.Add(testProxy);
-        var saveProxy = Button("保存并重启软件", async () => await SaveProxyAsync());
-        saveProxy.Margin = new Thickness(8, 0, 0, 0);
-        saveProxy.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling;
-        proxyButtons.Children.Add(saveProxy); settings.Children.Add(proxyButtons);
-        if (proxyStatus != null) {
-            var status = Text(proxyStatus, 10.5, muted: true); status.TextWrapping = TextWrapping.Wrap;
-            settings.Children.Add(status);
-        }
-        var experimentHeading = Text(T("settings_automation"), 14, bold: true); experimentHeading.Margin = new Thickness(0, 20, 0, 0); settings.Children.Add(experimentHeading);
-        Toggle(T("auto_reset"), State.Settings.AutoResetEnabled, value => _ = Run("autoReset", value: value));
-        var experimentHint = Text(T("auto_reset_hint"), 10.5, muted: true); experimentHint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(experimentHint);
-        settings.Children.Add(Button(T("open_reset_log"), () => {
-            try {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dataPath) { UseShellExecute = true });
-            } catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
-        }));
-        var lowUsageItems = Enumerable.Range(0, 100).Select(percent => percent == 0 ? T("low_usage_off") : $"{percent}%").ToArray();
-        var lowUsage = TrackedComboBox(lowUsageItems, State.Settings.LowUsageThreshold is int threshold and >= 1 and <= 99 ? threshold : 0);
-        AutomationProperties.SetName(lowUsage, T("low_usage_reminder"));
-        lowUsage.SelectionChanged += async (_, _) => {
-            if (lowUsage.SelectedIndex < 0) return;
-            try { await client.SetLowUsageThresholdAsync(lowUsage.SelectedIndex == 0 ? (int?)null : lowUsage.SelectedIndex); }
-            catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
-        };
-        var reminderRow = Pair(Text(T("low_usage_reminder")), lowUsage);
-        reminderRow.Height = 48;
-        settings.Children.Add(reminderRow);
-        var heading = Text(T("settings_updates"), 14, bold: true); heading.Margin = new Thickness(0, 20, 0, 0); settings.Children.Add(heading);
-        Toggle(T("automatically_check_updates"), native.AutomaticallyCheckUpdates, value => native.AutomaticallyCheckUpdates = value);
-        string hintText;
-        Button check;
-        if (native.IsInstalling) {
-            hintText = native.DownloadPercent is { } pct
-                ? T("update_downloading").Replace("%@", pct.ToString(CultureInfo.InvariantCulture))
-                : T("update_installing");
-            check = Button(T("cancel"), () => native.CancelUpdate());
-            check.IsEnabled = native.CanCancelInstall;
-        } else if (native.AvailableUpdate is { } available) {
-            hintText = native.UpdateError != null
-                ? T(native.UpdateError)
-                : T("update_available").Replace("%@", available.Version.ToString(3));
-            check = Button(T("update_action"), async () => await native.InstallUpdateAsync(
-                restartHooks,
-                launchedInBackground,
-                updatesRoot));
-            check.IsEnabled = !IsBusy && !State.IsAddingAccount;
-        } else {
-            hintText = T(native.UpdateError ?? "update_check_hint");
-            check = Button(T("check_for_updates"), async () => await native.CheckUpdatesAsync());
-            check.IsEnabled = !native.IsChecking && !IsBusy;
-        }
-        var hint = Text(hintText, 10.5, muted: true); hint.Margin = new Thickness(0, 0, 0, 12); hint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(hint); settings.Children.Add(Rule());
-        var version = Pair(Text(T("current_version").Replace("%@", native.Version), 12), check); version.Margin = new Thickness(0, 12, 0, 0); settings.Children.Add(version); body.Children.Add(settings);
-    }
-
     private async Task LaunchCodexAsync(bool normalLaunch = false)
     {
         if (IsBusy || State.IsAddingAccount || native.IsInstalling) return;

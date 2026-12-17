@@ -56,15 +56,10 @@ try {
     $expectedVersion = ([xml](Get-Content -Raw (Join-Path $windowsRoot 'Directory.Build.props'))).Project.PropertyGroup.Version
     $packageVersion = ([Version](Get-Item -LiteralPath $builtExe).VersionInfo.FileVersion).ToString(3)
     if ($packageVersion -ne $expectedVersion) { throw "EXE version $packageVersion does not match $expectedVersion." }
-    # Remove redundant development helpers after verifying their staging destination.
-    $driverCopy = [IO.Path]::GetFullPath((Join-Path $staging '.playwright'))
-    $stagingPrefix = [IO.Path]::GetFullPath($staging).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-    if (-not $driverCopy.StartsWith($stagingPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Driver cleanup escaped staging.' }
-    if (Test-Path -LiteralPath $driverCopy) { Remove-Item -LiteralPath $driverCopy -Recurse -Force }
-    $driverHelper = Join-Path $staging 'playwright.ps1'
-    if (Test-Path -LiteralPath $driverHelper) { Remove-Item -LiteralPath $driverHelper }
-    $unexpectedFiles = @(Get-ChildItem -LiteralPath $staging -File | Where-Object { $_.Name -ne $filename })
-    if ($unexpectedFiles.Count -ne 0) { throw 'Single-file publish left unexpected runtime files.' }
+    # The project excludes the embedded driver's duplicate before bundling.
+    # Require a single EXE rather than hiding packaging regressions with cleanup.
+    $unexpectedItems = @(Get-ChildItem -LiteralPath $staging -Force | Where-Object { $_.Name -ne $filename })
+    if ($unexpectedItems.Count -ne 0) { throw 'Single-file publish left unexpected files or directories.' }
     $artifact = Join-Path $artifactRoot $filename
     Copy-Item -LiteralPath $builtExe -Destination $artifact -Force
     $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()

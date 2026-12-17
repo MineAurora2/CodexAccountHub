@@ -77,4 +77,6 @@ dotnet run --project windows/CodexAccountSwitcher.UiChecks -c Release
 
 截图默认写入 `windows/artifacts/ui/`，使用虚构账号。便携包的 `--self-test` 模式用于验证打包后内置运行时和隔离设置存储。
 
+设置页使用「通用 / 网络代理 / 自动化 / 更新」四个顶部标签。界面检查覆盖分类切换后的固定高度、代理草稿保留、后台刷新后的标签与草稿保留，以及各分类中的原有设置行为。对应截图为 `settings-zh.png`、`settings-proxy-zh.png`、`settings-automation-zh.png` 和 `settings-updates-zh.png`。
+
 2FA 截图为 `two-factor-zh.png`、`two-factor-copy-zh.png`，主页入口截图为 `accounts-2fa-zh.png`，中文设置页截图为 `settings-zh.png`。测试不会修改系统剪贴板；复制行为通过注入的剪贴板操作验证。

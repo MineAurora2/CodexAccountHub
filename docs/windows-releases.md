@@ -8,6 +8,10 @@
 
 本仓库当前使用本地发布流程。运行 `scripts/run-tests.ps1` 检查构建、Swift 测试、脚本测试、代理、模拟进程、界面和更新行为，再通过 `scripts/package-windows.ps1` 生成包含全部运行时的 EXE。若检查受本机运行环境限制，应在发布说明中明确记录。
 
+便携包保持 `--self-contained true`，内置 .NET、Swift 后台和 Playwright 驱动，浏览器使用本机已安装的 Edge/Chrome。主项目仅保留 `zh-Hans` 框架语言资源；存在内嵌 `PlaywrightRuntime.zip` 时，在单文件打包前排除 NuGet 提供的第二份 `.playwright` 内容和 `playwright.ps1`。开发构建仍保留外部驱动。打包脚本要求发布暂存目录中只有一个 EXE，出现额外文件或目录会直接报错。
+
+打包后运行 `CodexAccountHub-windows-x64.exe --self-test` 验证内置后台、设置存储和 Playwright 驱动；本机已安装 Edge 时运行 `--self-test-browser`，额外验证浏览器自动化。自检使用隔离账号目录，不访问真实登录服务。
+
 最终发布文件为：
 
 - `CodexAccountHub-windows-x64.exe`

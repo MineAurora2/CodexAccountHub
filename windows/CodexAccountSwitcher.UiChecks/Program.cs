@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -152,14 +153,26 @@ internal static partial class Program
             Assert(All<TextBlock>(window).Any(text => text.Text == "工作"), "Saving a note must update the Manage list.");
             Assert(All<TextBlock>(window).Any(text => text.Text == "personal@example.test"), "A note must retain the identifiable email.");
             window.Navigate("settings"); Render(window, Path.Combine(output, "settings-zh.png"));
+            var settingsHeight = window.ActualHeight;
+            Assert(All<TabControl>(window).Single().Items.Count == 4, "Settings must provide four category tabs.");
+            Assert(!All<TextBox>(window).Any(), "General must not display proxy fields.");
+            Assert(All<CheckBox>(window).Any(toggle => AutomationName(toggle) == "窗口置顶"), "General must preserve always-on-top settings.");
+            SelectSettingsTab(window, 1);
+            Render(window, Path.Combine(output, "settings-proxy-zh.png"));
+            Assert(Math.Abs(window.ActualHeight - settingsHeight) < 2, "Switching settings categories must keep the same window height.");
             Assert(All<TextBox>(window).Any(box => box.Text == "http://127.0.0.1:7890"), "Proxy settings must show the default address.");
             Assert(All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == "测试代理") &&
                 All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == "保存并重启软件"), "Proxy settings must expose connectivity testing and explicit restart.");
             Assert(!All<ComboBox>(window).Any(box => box.Items.Contains("Italiano") || box.Items.Contains("English") || box.Items.Contains("跟随系统"))
                 && !All<TextBlock>(window).Any(text => text.Text == "语言"), "Settings must have no language controls or heading.");
+            SelectSettingsTab(window, 0);
             var fiveHour = All<CheckBox>(window).Single(toggle => System.Windows.Automation.AutomationProperties.GetName(toggle) == "显示 5 小时用量");
             fiveHour.IsChecked = true; fiveHour.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             Assert(client.Commands.Single() == "fiveHour:True", "Settings must save immediately.");
+            Assert(All<TextBlock>(window).Any(text => text.Text == client.State.Text("status_bar_usage_window_hint")),
+                "General must explain weekly fallback when five-hour quota is unavailable.");
+            SelectSettingsTab(window, 2);
+            Render(window, Path.Combine(output, "settings-automation-zh.png"));
             var experiment = All<CheckBox>(window).Single(toggle => System.Windows.Automation.AutomationProperties.GetName(toggle) == client.State.Text("auto_reset"));
             Assert(experiment.IsChecked == false, "Auto-reset must default to off.");
             experiment.IsChecked = true; experiment.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
@@ -171,8 +184,21 @@ internal static partial class Program
             Assert(client.Commands.Last() == "lowUsageThreshold:10", "Selecting a threshold must reach the shared host.");
             Assert(All<TextBlock>(window).Any(text => text.Text == client.State.Text("auto_reset_hint")),
                 "Settings must disclose real reset consumption and runtime requirements.");
-            Assert(All<TextBlock>(window).Any(text => text.Text == client.State.Text("status_bar_usage_window_hint")),
-                "Settings must disclose weekly fallback when five-hour quota is unavailable.");
+            SelectSettingsTab(window, 3);
+            Render(window, Path.Combine(output, "settings-updates-zh.png"));
+            Assert(All<CheckBox>(window).Any(toggle => AutomationName(toggle) == client.State.Text("automatically_check_updates")),
+                "Update preferences must remain available on their own tab.");
+            SelectSettingsTab(window, 1);
+            var draft = All<TextBox>(window).Single();
+            draft.Text = "http://127.0.0.1:17890";
+            SelectSettingsTab(window, 0);
+            SelectSettingsTab(window, 1);
+            Assert(All<TextBox>(window).Single().Text == "http://127.0.0.1:17890", "Changing tabs must preserve unsaved proxy input.");
+            Keyboard.ClearFocus();
+            window.RefreshIfVisible(); window.UpdateLayout();
+            Assert(All<TabControl>(window).Single().SelectedIndex == 1 && All<TextBox>(window).Single().Text == "http://127.0.0.1:17890",
+                "Background rendering must preserve both selected category and proxy drafts.");
+            SelectSettingsTab(window, 2);
             Assert(!All<TextBlock>(window).Any(text => text.Text is "保存" or "Save"), "Shared account settings must still take effect immediately.");
             client.State = client.State with { Settings = client.State.Settings with { ShowsFiveHourUsage = true, AutoResetEnabled = true } };
             window.Navigate("settings"); Render(window, Path.Combine(output, "settings-auto-reset-enabled-zh.png"));
@@ -308,7 +334,7 @@ internal static partial class Program
                     await pending;
                     await window.CheckStartupProxyAsync(CancellationToken.None, _ => { attempts++; return Task.FromResult("unexpected"); });
                     Assert(attempts == 1, "Each application instance must test the startup proxy once.");
-                    window.Navigate("settings"); window.UpdateLayout();
+                    window.Navigate("settings"); SelectSettingsTab(window, 1); window.UpdateLayout();
                     Assert(All<TextBlock>(window).Any(t => t.Text.Contains("ChatGPT HTTP 200")), "Settings must display the startup test result.");
                     window.CloseForExit();
 
@@ -330,7 +356,7 @@ internal static partial class Program
                     new NetworkProxy(Enabled: false).Save(root); NetworkProxy.Load(root);
                     window = new MainWindow(new FixtureClient(), native: FixtureSettings()); window.Show();
                     await window.CheckStartupProxyAsync(CancellationToken.None, _ => throw new Exception("A disabled proxy must never be tested."));
-                    window.Navigate("settings"); window.UpdateLayout();
+                    window.Navigate("settings"); SelectSettingsTab(window, 1); window.UpdateLayout();
                     Assert(All<TextBlock>(window).Any(t => t.Text.Contains("已跳过启动检查")), "Disabled proxies must skip startup requests.");
                 }
                 catch (Exception ex) { failure = ex; }
@@ -345,6 +371,13 @@ internal static partial class Program
             SecureFiles.DeleteOwnedDirectory(Path.GetTempPath(), root);
         }
         Console.WriteLine("PASS: Chinese/five-hour defaults, isolated startup registration, persisted opt-out and asynchronous startup proxy checks.");
+    }
+
+    private static void SelectSettingsTab(MainWindow window, int index)
+    {
+        window.UpdateLayout();
+        All<TabControl>(window).Single().SelectedIndex = index;
+        window.UpdateLayout();
     }
 
     private static string AutomationName(DependencyObject value) => System.Windows.Automation.AutomationProperties.GetName(value);

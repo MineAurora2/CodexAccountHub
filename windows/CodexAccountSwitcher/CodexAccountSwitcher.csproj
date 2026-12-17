@@ -6,6 +6,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>CodexAccountHub-windows-x64</AssemblyName>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <SwiftRuntimeArchive Condition="'$(SwiftRuntimeArchive)' == ''">../artifacts/SwiftRuntime.zip</SwiftRuntimeArchive>
     <PlaywrightRuntimeArchive Condition="'$(PlaywrightRuntimeArchive)' == ''">../artifacts/PlaywrightRuntime.zip</PlaywrightRuntimeArchive>
   </PropertyGroup>
@@ -25,4 +26,14 @@
   <ItemGroup Condition="Exists('$(PlaywrightRuntimeArchive)')">
     <EmbeddedResource Include="$(PlaywrightRuntimeArchive)" LogicalName="PlaywrightRuntime.zip" />
   </ItemGroup>
+  <!-- The embedded archive supplies the driver. Remove NuGet's second copy before
+       single-file bundling; deleting it from the publish directory is too late. -->
+  <Target Name="ExcludeEmbeddedPlaywrightPublishContent"
+          AfterTargets="ComputeResolvedFilesToPublishList"
+          Condition="'$(PublishSingleFile)' == 'true' And Exists('$(PlaywrightRuntimeArchive)')">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+        Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\', '/').StartsWith('.playwright/')) Or '%(ResolvedFileToPublish.RelativePath)' == 'playwright.ps1'" />
+    </ItemGroup>
+  </Target>
 </Project>
