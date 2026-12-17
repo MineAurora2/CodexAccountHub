@@ -1,0 +1,42 @@
+Create poster 2 of a three-poster software showcase series for "Codex账号切换器". Tall portrait 2:5, high resolution. SERIES ART DIRECTION shared across all 3 posters: warm white #FCFAF7 page, graphite #252421 headlines, quiet warm gray #706D67, very pale stone #F2EFEA stages, delicate #DDD8D0 borders, restrained warm orange #D9833F only on highlights, progress fills and selected markers. No blue. Premium Apple-inspired FLAT editorial software showcase. Crisp Chinese sans-serif typography, bold clear hierarchy, generous horizontal margins. Real-interface MICRO-RENDERING: redraw supplied actual app controls with only subtle improvements to typography, border weight, small radii and spacing. Do not paste screenshots, invent a new application, add fake dashboard controls or macOS traffic-light buttons. Each feature gets its OWN FULL-WIDTH horizontal band, with a clear headline, ONE short line, and one focused LARGE actual UI detail below. NO side-by-side feature columns. No crowded bento cards. Do not put a heavy rounded outer box around every section; group with space and very pale neutral stages. No glossy effects, gradients, 3D perspective, decorative icons, huge pills, ribbons or step diagrams. Keep all Chinese text exact, demonstration emails only example.test, preserve feature meaning. Every band should read separately with ample vertical spacing. Full page visible, no cropping.
+INPUT ROLES:
+Image 1 = actual standalone 2FA tool reference.
+Image 2 = actual network proxy settings reference.
+Image 3 = actual home UI, specifically normal and proxy launch buttons.
+Image 4 = finished POSTER 1, STYLE AND SERIES REFERENCE ONLY. Match its header layout, warm colors, orange thin left accents, typography, rounded light warm-gray feature stages, large full-width UI details and overall rhythm. Do not reuse its content.
+No more than ONE feature per row. THREE rows stacked vertically with generous gaps. Do NOT put 2FA and proxy controls beside each other.
+
+HEADER exactly:
+small brand "Codex账号切换器" left; muted "02 / 03 · Windows" right.
+main title "2FA 与代理启动".
+Header height proportion like reference 4.
+
+FEATURE ROW 1, about 38% of body:
+headline "离线 2FA，即时生成。"
+one gray supporting line "本机生成六位验证码，倒计时更新，支持复制。"
+Centered focused faithful MICRO-RENDER of actual 2FA tool (image1). Show the actual large monospace SIX DIGITS "755224", centered label "1 秒后更新", a real thin countdown progress bar almost empty (1 out of 30), centered actual buttons "复制验证码" and "清空".
+Crop OUT the key entry field at the top so no secrets or fake fields appear; crop retains the true code/countdown/progress/buttons hierarchy. Do NOT invent smartphone interface, six individual OTP boxes, a QR code or shield icon.
+Small gray actual hint at bottom "密钥仅在当前窗口使用，关闭后清空。"
+Make this large, comfortable and elegant, not a tiny UI lost in blank space. Warm orange only on the thin active countdown segment.
+
+FEATURE ROW 2, about 22% of body:
+headline "代理启动 Codex，独立选择。"
+supporting line "正常启动或通过代理启动，启动按钮不更改账号。"
+Focused enlarged faithful re-render of the actual HOME launch control row from image3: two outlined buttons horizontally within THIS SINGLE feature, labeled EXACTLY "正常启动 Codex" and "通过代理启动 Codex", each real outlined play icon. These are two controls of the same feature, not two different feature columns.
+Below quiet caption "应用新代理参数前，需退出已有客户端。"
+Do not add an account switch button or a networking diagram. No full home account list here.
+
+FEATURE ROW 3, about 35% of body:
+headline "HTTP 代理，配置与检测。"
+supporting line "代理地址可修改，支持连接测试与保存重启。"
+Focused faithful re-render of ACTUAL proxy panel from image2, not a made-up dashboard.
+Panel heading "网络代理".
+First row actual "启用 HTTP 代理" left, toggle right in enabled state (warm orange).
+Label "代理地址" above single textbox containing EXACTLY "http://127.0.0.1:7890".
+Small actual muted hint "用于本软件、登录浏览器和 Codex 客户端，仅本机回调不走代理。"
+Then actual buttons "测试代理" (outlined) and "保存并重启软件" (warm orange with white text).
+Do not include settings tabs, page title/back arrow or long unnecessary explanation outside the focused panel.
+Keep button sizes and control arrangement close to image2.
+
+FOOTER "基于真实界面微渲染 · 演示数据".
+Constraints: warm white/graphite/small orange, no blue, no gradients or lighting effects; clear clean large accurate Chinese. No new app capabilities, security guarantees or real secrets. Three full-width separated features. Preserve all three rows and footer without cropping.

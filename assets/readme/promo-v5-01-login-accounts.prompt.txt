@@ -1,0 +1,42 @@
+Create poster 1 of a coherent three-poster series for "Codex账号切换器". Tall portrait ratio 2:5, high-resolution. SERIES ART DIRECTION shared across all 3 posters: warm white #FCFAF7 page, graphite #252421 headlines, quiet warm gray #706D67, very pale stone #F2EFEA stages, delicate #DDD8D0 borders, restrained warm orange #D9833F only on highlights, progress fills and selected markers. No blue. Premium Apple-inspired FLAT editorial software showcase. Crisp Chinese sans-serif typography, bold clear hierarchy, generous horizontal margins. Real-interface MICRO-RENDERING: redraw supplied actual app controls with only subtle improvements to typography, border weight, small radii and spacing. Do not paste screenshots, invent a new application, add fake dashboard controls or macOS traffic-light buttons. Each feature gets its OWN FULL-WIDTH horizontal band, with a clear headline, ONE short line, and one focused LARGE actual UI detail below. NO side-by-side feature columns. No crowded bento cards. Do not put a heavy rounded outer box around every section; group with space and very pale neutral stages. No glossy effects, gradients, 3D perspective, decorative icons, huge pills, ribbons or step diagrams. Keep all Chinese text exact, demonstration emails only example.test, preserve feature meaning. Every band should read separately with ample vertical spacing. Full page visible, no cropping.
+Input images are AUTHORITATIVE REAL APP UI REFERENCES:
+1 account-management-source: actual account management page and its bottom browser-login/register controls.
+2 batch-login-source: ACTUAL batch automatic login window captured with isolated fictional fixtures, no real logins. Keep its actual controls and preview structure.
+3 account-filters-zh: actual search/group/tag filtering controls.
+4 hero-source: actual full account usage card layout.
+Re-render, do not just paste these references.
+
+HEADER: small brand "Codex账号切换器", main title "登录与账号管理", small subdued "01 / 03 · Windows".
+Four clearly separated FULL WIDTH feature bands, not a compressed overview:
+
+BAND 1 title "浏览器登录，轻松添加。"
+ONE line "通过浏览器添加账号，也可登记当前登录账号。"
+Show a focused actual management-page bottom control rendering, based on image 1: a "+ 添加账号" button with adjacent muted hint "将打开浏览器进行 Codex 登录。", and below it button "登记当前登录账号". Do not draw a fictional OpenAI browser form. Do not include the batch button in this band because it has its own band.
+
+BAND 2 title "批量自动登录，逐个处理。"
+ONE line "逐行导入，自动填写与 2FA，支持重试、跳过和取消。"
+Show a large faithful crop/micro-render of the actual batch window image 2, with panel title "批量自动登录".
+Crop OUT its large blank input area; show the actual parsed-preview portion, preserving layout:
+status "共 2 行，可登录 2 个；密码和密钥已隐藏。"
+retry row "自动重试次数" selector "3", hint "首次失败后额外重试"
+button row exactly "解析预览" "开始登录" "继续检查" "跳过当前账号" "取消全部".
+results list TWO lines, clearly legible:
+"第 1 行  login-one@example.test — 等待登录"
+"第 2 行  login-two@example.test — 等待登录"
+Keep results as actual software list rows, not a decorative pipeline.
+Small note outside UI: "人工验证需手动完成；成功后登录资料以明文保存在本机。"
+Automatic filling and batch login are the SAME flow, not two separately invented products.
+
+BAND 3 title "搜索与分类，账号更有序。"
+ONE line "备注、标签、分组与筛选，支持批量整理。"
+Show focused actual management filter controls from image 3: "搜索账号" textbox, a compact row "筛选与排序" "清除条件" "标签与分组管理" "批量操作", dropdown "全部分组", actual checkboxes "满血" "降智" "日抛" "试用". Use orange check selection only on "满血". Do not replace real checkboxes with invented pill chips. It is fine to omit the accounts list below the filter controls.
+
+BAND 4 title "双周期额度，清楚掌握。"
+ONE line "5 小时、每周额度，套餐与订阅状态一起查看。"
+Micro-render the ACTUAL two-account list from image 4, crop OUT its heading and launch toolbar to maximize card size:
+first selected row pale apricot, avatar P at left, plan plus before personal@example.test, progress bars "5 小时" 32% and "7 天" 83%, line "有效至 2027-01-17".
+second white row avatar S, pro before studio@example.test, quota bars 76% and 64%, same date.
+Preserve real horizontal row geometry, original left marker, plan placement and bar proportions. Actual selected row color may be recolored to pale apricot to match poster palette.
+
+FOOTER small "基于真实界面微渲染 · 演示数据".
+Keep all four distinct bands evenly readable; header should not dominate. No extra slogans, unsupported capabilities or secrets. No blue.

@@ -1,8 +1,20 @@
 # README 海报与截图
 
-六张海报使用当前 WPF 控件，左侧为固定排版的中文标题和说明，右侧为真实界面。账号使用 `example.test`，额度、日期和成功日志均是演示数据，不代表实际账号或真实切换结果。
+## 当前 README 海报
 
-## 重新生成
+README 使用以下三张主题海报，每项功能独占一行。图片基于真实软件界面微渲染，采用暖白、石墨黑与少量暖橙配色；账号、额度、日期、验证码和日志均为演示数据，不代表实际账号或运行结果。
+
+| 海报 | 内容 | 生成提示词 |
+| --- | --- | --- |
+| [登录与账号管理](../assets/readme/promo-v5-01-login-accounts.png) | 浏览器登录、批量自动登录、搜索分类、额度与订阅 | [提示词](../assets/readme/promo-v5-01-login-accounts.prompt.txt) |
+| [2FA 与代理启动](../assets/readme/promo-v5-02-2fa-proxy.png) | 离线验证码、客户端启动、HTTP 代理配置与检测 | [提示词](../assets/readme/promo-v5-02-2fa-proxy.prompt.txt) |
+| [自动化与记录](../assets/readme/promo-v5-03-automation-logs.png) | 自动切换、原会话继续、到期前使用 reset、日志 | [提示词](../assets/readme/promo-v5-03-automation-logs.prompt.txt) |
+
+三张图片均为 793 × 1983 PNG，由内置图像生成工具根据实际控件参考图和提示词生成。重新制作时应核对当前界面的控件、名称和功能范围，检查中文、默认开关状态与使用边界，再更新图片引用。
+
+## 旧版 WPF 截图素材
+
+下述脚本生成原有六张截图海报，供界面参考，不再用于 README，也不会重新生成或覆盖上述三张微渲染海报。
 
 需要 Windows、.NET 10 SDK、Python 和 Pillow。在仓库根目录执行：
 

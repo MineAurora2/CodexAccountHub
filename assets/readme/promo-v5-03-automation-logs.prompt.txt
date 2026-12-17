@@ -1,0 +1,52 @@
+Create poster 3 of a coherent three-poster series for "Codex账号切换器", portrait 2:5, high-resolution. SERIES ART DIRECTION shared across all 3 posters: warm white #FCFAF7 page, graphite #252421 headlines, quiet warm gray #706D67, very pale stone #F2EFEA stages, delicate #DDD8D0 borders, restrained warm orange #D9833F only on highlights, progress fills and selected markers. No blue. Premium Apple-inspired FLAT editorial software showcase. Crisp Chinese sans-serif typography, bold clear hierarchy, generous horizontal margins. Real-interface MICRO-RENDERING: redraw supplied actual app controls with only subtle improvements to typography, border weight, small radii and spacing. Do not paste screenshots, invent a new application, add fake dashboard controls or macOS traffic-light buttons. Each feature gets its OWN FULL-WIDTH horizontal band, with a clear headline, ONE short line, and one focused LARGE actual UI detail below. NO side-by-side feature columns. No crowded bento cards. Do not put a heavy rounded outer box around every section; group with space and very pale neutral stages. No glossy effects, gradients, 3D perspective, decorative icons, huge pills, ribbons or step diagrams. Keep all Chinese text exact, demonstration emails only example.test, preserve feature meaning. Every band should read separately with ample vertical spacing. Full page visible, no cropping.
+Input 1: actual automation settings reference, authoritative real toggle/select controls and field labels.
+Input 2: actual logs settings reference, authoritative actual stacked two-line log entries.
+Input 3: finished poster 1, SERIES STYLE REFERENCE ONLY. Match header, warm white and pale stone surfaces, orange thin accents, restrained Chinese typography, full-width separated feature bands and warm orange accent hue. Do not reuse its content.
+The source implementation also contains a real automation toggle named EXACTLY "到期前自动使用 reset", even if below the crop of input1. Render this same native toggle-row style; this is a real implemented feature.
+FOUR clearly separated full-width feature rows. No side-by-side features.
+
+HEADER: small "Codex账号切换器" left, muted "03 / 03 · Windows" right. Main title "自动化与记录". Header proportion same as poster1.
+
+ROW 1 HEADLINE "低额度时，自动换账号。"
+one supporting line "额度优先、重置时间优先、顺序模式，三种策略可选。"
+Large focused micro-rendered REAL automation controls from input1, no full app window or tabs:
+Panel heading "自动化".
+"低额度自动切换账号" toggle OFF (gray)
+"自动切换判断额度" dropdown "5 小时"
+"自动切换策略" dropdown "额度优先"
+"自动切换阈值" dropdown "5%"
+Preserve label-left, dropdown-right ordering and exact field text.
+Small caption outside UI "默认关闭，按需开启；客户端运行时每分钟检测。"
+No pretend strategy chips or decorative account-switch arrows.
+
+ROW 2 HEADLINE "切换之后，原会话继续。"
+one supporting line "记录切换前运行中的客户端会话，切换后继续处理任务。"
+Faithful micro-render of actual lower automation toggle area:
+"切换账号后自动继续客户端会话" left, native toggle OFF right, label on one line if possible.
+Actual small gray explanatory text shortened only by cropping: "已完成、手动停止和历史会话会跳过，恢复结果记录在日志页。"
+Small caption outside UI "默认关闭；无法恢复已终止的进程。"
+No invented chat UI, pipeline or fake completed-task badge.
+
+ROW 3 HEADLINE "到期前，自动使用 reset。"
+one supporting line "检查保存账号的可用 reset，减少到期遗漏。"
+Faithful same native automation control rendering, NOT a new dashboard:
+toggle row "到期前自动使用 reset" left, toggle OFF right.
+Below a compact muted label "到期前 10、5、1 分钟检查".
+Small caption outside UI "默认关闭；需切换器运行且电脑保持唤醒。"
+Do NOT imply resets are infinite, guarantee bonus quota, or imply switch threshold and reset are the same setting. No big number statistics or graphs.
+
+ROW 4 HEADLINE "操作与结果，集中查看。"
+one supporting line "切换、恢复、代理、更新和批量登录，都有记录。"
+Faithful focused micro-render of actual logs panel input2, no settings tabs/page navigation:
+title "日志", buttons "刷新日志" and "打开日志文件夹".
+Exactly THREE stacked two-line log entries separated by thin rules:
+muted "2026-12-18 10:00:25 · 会话恢复"
+primary "已继续 1 个客户端会话。"
+muted "2026-12-18 10:00:15 · 自动切换"
+primary "已自动切换到 studio@example.test。"
+muted "2026-12-18 10:00:05 · 网络代理"
+primary "代理连接成功。"
+Small outlined info icons like real logs allowed. No spreadsheet, cloud telemetry or graphical timeline.
+
+FOOTER exact small "基于真实界面微渲染 · 演示数据".
+All four features independent full-width rows with legible titles, quiet short explanatory lines and large controls. Avoid squeezing row2 and row3 into columns. All toggles OFF and gray; orange only the restrained editorial accents. Full image visible, exact Chinese typography.
