@@ -5,7 +5,8 @@ using System.Text.Json;
 namespace CodexAccountSwitcher.Core;
 
 internal sealed record DesktopResumeTarget(Guid ThreadID, string Path, string TurnID, string MessageID);
-internal sealed record TranscriptState(Guid ThreadID, string TurnID, bool NeedsResume, long Length, bool ExecutionObserved = true);
+internal sealed record TranscriptState(Guid ThreadID, string TurnID, bool NeedsResume, long Length,
+    bool ExecutionObserved = true, bool QuotaPaused = false);
 
 internal interface IDesktopResumeTransport
 {
@@ -41,19 +42,22 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
             var loaded = await transport.LoadedThreadIDsAsync(ct);
             var paths = await FindTranscriptPathsAsync(sessions, loaded, ct);
             var found = new List<DesktopResumeTarget>();
+            var quotaPaused = 0;
             foreach (var (fileID, file) in paths)
             {
                 ct.ThrowIfCancellationRequested();
                 var state = await ReadTranscriptAsync(file, ct);
-                if (state is { NeedsResume: true } && state.ThreadID == fileID)
+                if (state is { NeedsResume: true } && state.ThreadID == fileID) {
                     found.Add(new(state.ThreadID, file, state.TurnID, Guid.NewGuid().ToString()));
+                    if (state.QuotaPaused) quotaPaused++;
+                }
             }
             targets = found.DistinctBy(t => t.ThreadID).ToArray();
             if (targets.Length == 0) {
                 Status = $"没有需要自动继续的客户端会话。已识别 {loaded.Count} 个客户端加载的会话，找到 {paths.Count} 份会话记录；已完成或手动停止的会话不会继续。";
                 return;
             }
-            Status = $"已记录 {targets.Length} 个待继续的客户端会话。";
+            Status = $"已记录 {targets.Length} 个待继续的客户端会话（运行中 {targets.Length - quotaPaused} 个，额度暂停 {quotaPaused} 个）。";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -193,7 +197,9 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
                     if (kind is not ("task_started" or "task_complete" or "turn_started" or "turn_complete" or "turn_aborted")) continue;
                     var turn = Text(value, "turn_id");
                     if (turn == null) return null;
-                    return new(id, turn, kind is "task_started" or "turn_started", length, kind != "turn_aborted");
+                    var quotaPaused = kind is "task_complete" or "turn_complete" && IsQuotaFailure(value);
+                    return new(id, turn, kind is "task_started" or "turn_started" || quotaPaused,
+                        length, kind != "turn_aborted" && !quotaPaused, quotaPaused);
                 }
                 catch (JsonException) { /* A writer may still be appending the last line. */ }
             }
@@ -202,6 +208,27 @@ internal sealed class DesktopSessionRecovery(string codexHome, IDesktopResumeTra
             end = next < end ? next : start;
         }
         return null;
+    }
+
+    private static bool IsQuotaFailure(JsonElement terminal)
+    {
+        // A terminal event denotes the end of a turn, not necessarily successful
+        // completion. Desktop persists quota failures inside task_complete.error.
+        // Never inspect assistant/user prose: explaining a quota error is not a failure.
+        if (!terminal.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object) return false;
+        if (error.TryGetProperty("codex_error_info", out var info)) {
+            var code = info.ValueKind == JsonValueKind.String ? info.GetString()
+                : info.ValueKind == JsonValueKind.Object ? Text(info, "type") : null;
+            if (code is "usage_limit_exceeded" or "rate_limit_exceeded") return true;
+            // An explicit different failure (auth, network, context size, etc.)
+            // must retain its own recovery policy instead of matching message text.
+            if (code is not null and not "other") return false;
+        }
+        var message = Text(error, "message");
+        if (message == null) return false;
+        return new[] { "usage limit", "usage_limit_exceeded", "out of credits", "not enough credits",
+            "quota exhausted", "quota exceeded", "额度已用完", "额度已耗尽", "达到使用上限" }
+            .Any(marker => message.Contains(marker, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? Text(JsonElement value, string name) =>

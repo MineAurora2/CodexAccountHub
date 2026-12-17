@@ -5,7 +5,7 @@
 - [Windows 使用指南](usage.md)：批量登录、账号整理、额度显示、代理、2FA、桌面设置与本地资料。
 - [系统设计](system-design.md)：存储、账号切换、代理和进程管理。
 - [低额度自动切换](automatic-account-switching.md)：额度阈值、选取策略及自动切换流程。
-- [客户端会话恢复](desktop-session-recovery.md)：运行中会话识别、恢复和兼容边界。
+- [客户端会话恢复](desktop-session-recovery.md)：运行中及额度暂停会话识别、恢复和兼容边界。
 - [消息与日志](message-logs.md)：日志页面、本机保存及通知。
 - [README 海报与素材](readme-assets.md)：主题海报、生成提示词、演示数据与旧版 WPF 截图入口。
 - [自定义模型路由调研](custom-model-routing-research.md)：中转站接入路径、源码改造入口与验证边界。
