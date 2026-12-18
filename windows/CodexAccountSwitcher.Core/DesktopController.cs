@@ -192,24 +192,43 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
 
     public Task OpenNormallyAsync(CancellationToken cancellationToken) => OpenAsync(cancellationToken, normalLaunch: true);
 
-    public async Task WaitForReadyAsync(CancellationToken ct, Action<string>? progress = null)
+    public async Task WaitForReadyAsync(CancellationToken ct, Action<string>? progress = null,
+        bool requireLoadedInterface = false)
     {
         var installation = await discover(ct);
         var timer = Stopwatch.StartNew();
         IntPtr stableWindow = IntPtr.Zero;
         TimeSpan stableSince = default;
+        Task<bool>? interfaceProbe = null;
+        IntPtr probeWindow = IntPtr.Zero;
         while (true) {
             ct.ThrowIfCancellationRequested();
             var window = IntPtr.Zero;
             string? failure = null;
             try { window = FindReadyWindow(installation); }
             catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception) { failure = ex.Message; }
+            if (requireLoadedInterface && window != IntPtr.Zero) {
+                if (interfaceProbe == null || interfaceProbe.IsCompleted && probeWindow != window) {
+                    probeWindow = window;
+                    var target = window;
+                    interfaceProbe = Task.Run(() => DesktopInterfaceReadiness.IsLoaded(target));
+                }
+                var loaded = interfaceProbe.IsCompletedSuccessfully && interfaceProbe.Result && probeWindow == window;
+                if (interfaceProbe.IsCompleted) {
+                    var target = window;
+                    probeWindow = window;
+                    interfaceProbe = Task.Run(() => DesktopInterfaceReadiness.IsLoaded(target));
+                }
+                if (!loaded) window = IntPtr.Zero;
+            }
             if (window == IntPtr.Zero || window != stableWindow) {
                 stableWindow = window;
                 stableSince = timer.Elapsed;
             }
             if (window != IntPtr.Zero && timer.Elapsed - stableSince >= TimeSpan.FromSeconds(1)) return;
-            progress?.Invoke(failure ?? (timer.Elapsed >= TimeSpan.FromSeconds(15)
+            progress?.Invoke(failure ?? (requireLoadedInterface
+                ? "等待 Codex 页面加载，确认输入区域和操作按钮已可用。"
+                : timer.Elapsed >= TimeSpan.FromSeconds(15)
                 ? "仍在等待客户端主界面显示并响应；可结束等待。"
                 : "等待客户端主窗口显示并稳定响应。"));
             await Task.Delay(250, ct);

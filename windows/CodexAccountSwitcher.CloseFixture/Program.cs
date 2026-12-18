@@ -43,6 +43,7 @@ internal static class Program
     {
         private readonly string mode;
         private System.Windows.Forms.Timer? hideTimer;
+        private System.Windows.Forms.Timer? contentTimer;
         protected override bool ShowWithoutActivation => true;
 
         public DesktopFixture(string mode)
@@ -60,6 +61,16 @@ internal static class Program
         {
             base.OnShown(e);
             Record("ready");
+            if (mode == "loaded-interface") {
+                contentTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+                contentTimer.Tick += (_, _) => {
+                    contentTimer.Stop();
+                    Controls.Add(new TextBox { Left = 12, Top = 12, Width = 200, AccessibleName = "Message" });
+                    Controls.Add(new Button { Left = 225, Top = 12, Text = "Send" });
+                    Record("content-ready");
+                };
+                contentTimer.Start();
+            }
             if (mode == "transient") {
                 hideTimer = new System.Windows.Forms.Timer { Interval = 250 };
                 hideTimer.Tick += (_, _) => { hideTimer.Stop(); Hide(); };

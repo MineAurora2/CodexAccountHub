@@ -1,7 +1,9 @@
 namespace CodexAccountSwitcher.Core;
 
+public enum DesktopHandoffPhase { Switching, Starting, Recovering, Finishing, Completed }
+
 public sealed record DesktopHandoffState(Guid ID, DateTimeOffset StartedAt, string Stage,
-    string Detail, bool CanEndWaiting = false);
+    string Detail, bool CanEndWaiting = false, DesktopHandoffPhase Phase = DesktopHandoffPhase.Switching);
 
 public sealed partial class CoreClient
 {
@@ -28,11 +30,14 @@ public sealed partial class CoreClient
 
     private void NotifyHandoff() => context.Post(_ => Changed?.Invoke(), null);
 
-    private void UpdateHandoff(Guid id, string stage, string detail, bool canEnd = false)
+    private void UpdateHandoff(Guid id, string stage, string detail, bool canEnd = false,
+        DesktopHandoffPhase? phase = null)
     {
         lock (handoffLock) {
             if (desktopHandoff?.ID != id) return;
-            desktopHandoff = desktopHandoff with { Stage = stage, Detail = detail, CanEndWaiting = canEnd };
+            if (handoffWait?.IsCancellationRequested == true) return;
+            desktopHandoff = desktopHandoff with { Stage = stage, Detail = detail, CanEndWaiting = canEnd,
+                Phase = phase ?? desktopHandoff.Phase };
         }
         NotifyHandoff();
     }
@@ -66,17 +71,26 @@ public sealed partial class CoreClient
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         lock (handoffLock) handoffWait = wait;
         try {
-            UpdateHandoff(id, "正在等待客户端界面", "账号已生效，等待 Codex 主窗口显示并响应。", true);
+            UpdateHandoff(id, "正在等待客户端界面", "账号已生效，等待 Codex 主窗口显示并响应。", true, DesktopHandoffPhase.Starting);
             try {
                 string? launchFailure = null;
                 try { await desktop.OpenAsync(wait.Token); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { launchFailure = ex.Message; }
                 await desktop.WaitForReadyAsync(wait.Token, detail => UpdateHandoff(id, "正在等待客户端界面",
                     launchFailure == null ? detail : launchFailure + "\n" + detail, true));
-                UpdateHandoff(id, "正在恢复客户端会话", "正在确认所有待恢复会话重新开始执行。", true);
+                UpdateHandoff(id, "正在恢复客户端会话", "正在确认所有待恢复会话重新开始执行。", true, DesktopHandoffPhase.Recovering);
                 await sessionRecovery.ResumeAsync(wait.Token, waitUntilConfirmed: true,
                     progress: detail => UpdateHandoff(id, "正在恢复客户端会话", detail, true));
-                UpdateHandoff(id, "正在完成账号切换", sessionRecovery.Status ?? "客户端界面已就绪。");
+                UpdateHandoff(id, "正在完成账号切换", "等待 Codex 客户端界面完整加载。", true, DesktopHandoffPhase.Finishing);
+                await desktop.WaitForReadyAsync(wait.Token,
+                    detail => UpdateHandoff(id, "正在完成账号切换", detail, true),
+                    requireLoadedInterface: true);
+                UpdateHandoff(id, "切换完成", sessionRecovery.Status ?? "客户端界面已就绪。", phase: DesktopHandoffPhase.Completed);
+                // Allow the completed state to be presented before the host reply releases the operation lock.
+                var presented = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                context.Post(_ => presented.TrySetResult(), null);
+                await presented.Task.WaitAsync(wait.Token);
+                await Task.Delay(TimeSpan.FromMilliseconds(250), wait.Token);
             }
             catch (OperationCanceledException) when (wait.IsCancellationRequested) { throw; }
             catch (Exception ex) {

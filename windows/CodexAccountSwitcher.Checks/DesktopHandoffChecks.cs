@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using CodexAccountSwitcher.Core;
 using static CodexAccountSwitcher.Checks.CheckSupport;
@@ -42,7 +43,12 @@ internal static class DesktopHandoffChecks
                     Require(client.DesktopHandoff!.ID == id, "Rejected reentry must not replace or reset the current handoff.");
                     if (mode == "waiting") {
                         await UntilAsync(() => client.DesktopHandoff?.CanEndWaiting == true);
+                        Require(client.DesktopHandoff!.Phase == DesktopHandoffPhase.Starting,
+                            "Startup exceptions must retain the actual startup phase for presentation.");
                         client.EndDesktopWaiting();
+                        Require(client.DesktopHandoff?.Phase == DesktopHandoffPhase.Starting
+                            && client.DesktopHandoff?.CanEndWaiting == false,
+                            "Ending waiting must preserve the unfinished phase instead of reporting subsequent stages as completed.");
                     }
                     else await File.WriteAllTextAsync(Path.Combine(root, "release"), "yes");
                     await UntilAsync(() => File.Exists(Path.Combine(root, "finishing")));
@@ -68,6 +74,43 @@ internal static class DesktopHandoffChecks
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         while (!condition()) await Task.Delay(20, timeout.Token);
+    }
+
+    internal static async Task VerifyLoadedInterfaceAsync(string root, DesktopController desktop)
+    {
+        Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(Path.Combine(root, "handoff-host-fixture"), "finishing-delay");
+        await File.WriteAllTextAsync(Path.Combine(root, "finish"), "yes");
+        await using var client = new CoreClient(Environment.ProcessPath!, root, Path.Combine(root, "active"),
+            desktopController: desktop);
+        var finishing = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completed = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completionWasLocked = false;
+        client.Changed += () => {
+            if (client.DesktopHandoff?.Phase == DesktopHandoffPhase.Finishing)
+                finishing.TrySetResult(Stopwatch.GetTimestamp());
+            if (client.DesktopHandoff is { Phase: DesktopHandoffPhase.Completed, CanEndWaiting: false }) {
+                completionWasLocked = !File.Exists(Path.Combine(root, "reply"));
+                completed.TrySetResult(Stopwatch.GetTimestamp());
+            }
+        };
+
+        var operation = client.CommandAsync("switch", Guid.NewGuid());
+        var started = await finishing.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        await Task.Delay(3100);
+        Require(client.DesktopHandoff is { Phase: DesktopHandoffPhase.Finishing, CanEndWaiting: true }
+            && !operation.IsCompleted && !File.Exists(Path.Combine(root, "reply")),
+            "A responsive window with unfinished content must keep the handoff locked beyond the old three-second delay.");
+        var completedAt = await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(Stopwatch.GetElapsedTime(started, completedAt) >= TimeSpan.FromSeconds(3)
+            && completionWasLocked,
+            "Completion must wait for usable client content while the operation remains locked.");
+        await operation.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(3)
+            && client.DesktopHandoff == null
+            && File.ReadAllText(Path.Combine(root, "reply")) == "success",
+            "A successful handoff must wait for the loaded interface before completion and unlocking.");
+        Console.WriteLine("PASS: delayed client content keeps final stage locked until interface readiness, then completion and unlock.");
     }
 
     internal static async Task<int> RunHostFixtureAsync(string root)
@@ -103,7 +146,8 @@ internal static class DesktopHandoffChecks
             else if (command == "switch") {
                 switchID = id;
                 await Start();
-                if (mode == "waiting") await Send(new { kind = "platform", id = 999, method = "reopenDesktop" });
+                if (mode is "waiting" or "finishing-delay")
+                    await Send(new { kind = "platform", id = 999, method = "reopenDesktop" });
                 else {
                     await UntilAsync(() => File.Exists(Path.Combine(root, "release")));
                     await Finish();
@@ -111,7 +155,8 @@ internal static class DesktopHandoffChecks
                 }
             }
             else if (command == "platformReply") {
-                await File.WriteAllTextAsync(Path.Combine(root, "reply"), message.GetProperty("error").GetString());
+                var result = message.TryGetProperty("error", out var error) ? error.GetString() : "success";
+                await File.WriteAllTextAsync(Path.Combine(root, "reply"), result);
                 await Finish();
                 await Send(new { kind = "completed", id = switchID });
             }

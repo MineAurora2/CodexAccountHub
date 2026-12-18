@@ -70,6 +70,9 @@ internal static class DesktopCloseChecks
             await VerifyCancellationAsync(controller, newExecutable);
             await VerifyMultipleProcessesAsync(controller, newExecutable);
             await VerifyReadyGateAsync(controller, newExecutable);
+            Prepare(newExecutable, "loaded-interface");
+            await DesktopHandoffChecks.VerifyLoadedInterfaceAsync(Path.Combine(root, "handoff-loaded"), controller);
+            await controller.CloseAsync(CancellationToken.None);
             await VerifySelfProtectionAsync();
             await controller.CloseAsync(CancellationToken.None);
             Console.WriteLine("PASS: closing an already stopped Desktop is harmless.");

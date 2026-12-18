@@ -294,7 +294,9 @@ public partial class App : Application
         foreach (var pair in new[] { ("ListSurface", dark ? "#2D2D2D" : "#FFFFFF"), ("Surface", dark ? "#282828" : "#F5F5F5"), ("Ink", dark ? "#F5F5F5" : "#1A1A1A"),
             ("Muted", dark ? "#BEBEBE" : "#666666"), ("Line", dark ? "#444444" : "#DDDDDD"),
             ("Accent", dark ? "#60CDFF" : "#0067C0"), ("Selected", dark ? "#293F50" : "#E2EEFA"), ("Hover", dark ? "#15FFFFFF" : "#0C000000"),
-            ("Warning", dark ? "#FFB74D" : "#B25900") })
+            ("Warning", dark ? "#FFB74D" : "#B25900"),
+            ("HandoffAccent", dark ? "#80ABFF" : "#326BED"), ("HandoffTrack", dark ? "#414750" : "#E9EDF2"),
+            ("HandoffSubtle", dark ? "#ADB5C0" : "#858D99"), ("HandoffButton", dark ? "#373D47" : "#F1F3F6") })
         {
             var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(pair.Item2);
             if (Resources[pair.Item1] is SolidColorBrush brush && !brush.IsFrozen) brush.Color = color;

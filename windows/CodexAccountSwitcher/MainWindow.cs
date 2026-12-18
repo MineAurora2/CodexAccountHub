@@ -102,7 +102,9 @@ public sealed partial class MainWindow : Window
             } else {
                 stalenessTimer.Stop();
             }
+            UpdateHandoffView();
         };
+        StateChanged += (_, _) => UpdateHandoffView();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && !IsBusy && page != "accounts") { Navigate(page is "remove" or "note" or "categories" ? "manage" : "accounts"); e.Handled = true; } };
         Closing += (_, e) => {
             if (closingForExit) return;
