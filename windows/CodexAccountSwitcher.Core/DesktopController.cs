@@ -126,53 +126,79 @@ public sealed class DesktopController(Func<CancellationToken, Task<DesktopInstal
 
     public Task CloseAsync(CancellationToken cancellationToken) => CloseAsync(cancellationToken, TimeSpan.FromSeconds(30));
 
-    internal async Task CloseAsync(CancellationToken cancellationToken, TimeSpan exitTimeout)
+    internal Action<Process> TerminateProcess { get; init; } = process => process.Kill(entireProcessTree: true);
+    internal Func<DesktopInstallation, List<Process>> FindCloseProcesses { get; init; } = FindDesktopProcesses;
+
+    public Task CloseForSwitchAsync(CancellationToken cancellationToken, Action manualExitRequired)
+        => CloseCoreAsync(cancellationToken, TimeSpan.FromSeconds(30), manualExitRequired);
+
+    internal Task CloseAsync(CancellationToken cancellationToken, TimeSpan exitTimeout)
+        => CloseCoreAsync(cancellationToken, exitTimeout, null);
+
+    private async Task CloseCoreAsync(CancellationToken cancellationToken, TimeSpan exitTimeout, Action? manualExitRequired)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Store package paths are versioned, so resolve the executable for every handoff.
         DesktopInstallation installation;
         try { installation = await discover(cancellationToken); }
         catch (FileNotFoundException) when (allowMissingInstallation) { return; }
-        var processes = FindDesktopProcesses(installation);
+        // Retain every captured process across retries and manual waiting. A child can
+        // outlive its root and no longer be discoverable from the current Desktop tree.
+        var processes = new List<Process>();
+        bool AllExited()
+        {
+            var current = FindCloseProcesses(installation);
+            try {
+                foreach (var process in current.ToArray()) {
+                    if (processes.Any(known => known.Id == process.Id && !HasExited(known))) continue;
+                    processes.Add(process);
+                    current.Remove(process);
+                }
+            }
+            finally { foreach (var process in current) process.Dispose(); }
+            DesktopProcessTree.IncludeDescendants(processes);
+            return processes.All(HasExited);
+        }
+
+        static bool CanWaitForManualExit(Exception ex) => ex is not DesktopProcessSafetyException
+            && ex is IOException or System.ComponentModel.Win32Exception or AggregateException or TimeoutException;
+
         try
         {
-            if (processes.Count == 0) return;
-            // Keep handles to descendants as well: Kill(true) and waiting for the root alone
-            // do not guarantee its app-server children have exited before auth.json changes.
-            DesktopProcessTree.IncludeDescendants(processes);
-            cancellationToken.ThrowIfCancellationRequested();
-            foreach (var process in processes)
-            {
+            var attempts = manualExitRequired == null ? 1 : 2;
+            var attemptTimeout = exitTimeout / attempts;
+            for (var attempt = 0; attempt < attempts; attempt++) {
                 cancellationToken.ThrowIfCancellationRequested();
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) when (process.HasExited) { }
-                catch (System.ComponentModel.Win32Exception) when (process.HasExited) { }
-            }
-            var stopwatch = Stopwatch.StartNew();
-            using var exitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            exitCts.CancelAfter(exitTimeout);
-            try
-            {
-                await Task.WhenAll(processes.Select(async process =>
-                {
-                    try { if (!process.HasExited) await process.WaitForExitAsync(exitCts.Token); }
-                    catch (InvalidOperationException) when (HasExited(process)) { }
-                    catch (System.ComponentModel.Win32Exception) when (HasExited(process)) { }
-                }));
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw new TimeoutException($"Codex 客户端或其子进程未在 {exitTimeout.TotalSeconds:g} 秒内退出。请手动关闭后再切换，账号未更改。");
-            }
-            var pollMs = 25;
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (CountRunningProcesses(installation) == 0 && processes.All(process => process.HasExited)) return;
-                if (stopwatch.Elapsed > exitTimeout)
+                try {
+                    if (AllExited()) { cancellationToken.ThrowIfCancellationRequested(); return; }
+                    foreach (var process in processes) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        try { if (!process.HasExited) TerminateProcess(process); }
+                        catch (InvalidOperationException) when (HasExited(process)) { }
+                        catch (System.ComponentModel.Win32Exception) when (HasExited(process)) { }
+                    }
+                    var stopwatch = Stopwatch.StartNew();
+                    while (true) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (AllExited()) { cancellationToken.ThrowIfCancellationRequested(); return; }
+                        if (stopwatch.Elapsed >= attemptTimeout) break;
+                        await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+                    }
                     throw new TimeoutException($"Codex 客户端或其子进程未在 {exitTimeout.TotalSeconds:g} 秒内退出。请手动关闭后再切换，账号未更改。");
-                await Task.Delay(pollMs, cancellationToken);
-                if (pollMs < 200) pollMs = Math.Min(200, pollMs * 2);
+                }
+                catch (Exception ex) when (manualExitRequired != null && CanWaitForManualExit(ex)) { }
+            }
+
+            manualExitRequired!();
+            while (true) {
+                cancellationToken.ThrowIfCancellationRequested();
+                try {
+                    if (AllExited()) { cancellationToken.ThrowIfCancellationRequested(); return; }
+                }
+                catch (Exception ex) when (CanWaitForManualExit(ex)) {
+                    // Access denied or an unreadable tree is not evidence of exit.
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
             }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or AggregateException)

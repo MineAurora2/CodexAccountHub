@@ -67,6 +67,7 @@ internal static class DesktopCloseChecks
                 await VerifyBackgroundCloseAsync(controller, newExecutable, mode);
             await VerifyIsolationAsync(controller, newExecutable, oldExecutable);
             await VerifyProcessTreeAsync(controller, newExecutable);
+            await VerifyManualExitAsync(controller, newExecutable);
             await VerifyCancellationAsync(controller, newExecutable);
             await VerifyMultipleProcessesAsync(controller, newExecutable);
             await VerifyReadyGateAsync(controller, newExecutable);
@@ -198,6 +199,81 @@ internal static class DesktopCloseChecks
             }
             if (!independent.HasExited) { independent.Kill(entireProcessTree: true); independent.WaitForExit(5000); }
         }
+    }
+
+    private static async Task VerifyManualExitAsync(DesktopController controller, string executable)
+    {
+        var attempts = 0;
+        var notices = 0;
+        var retry = new DesktopController(_ => Task.FromResult(new DesktopInstallation(executable))) {
+            TerminateProcess = process => {
+                if (++attempts == 1) throw new System.ComponentModel.Win32Exception(5);
+                process.Kill(entireProcessTree: true);
+            }
+        };
+        Prepare(executable, "headless");
+        await controller.OpenAsync(CancellationToken.None);
+        await WaitUntilReadyAsync(executable);
+        await retry.CloseForSwitchAsync(CancellationToken.None, () => notices++).WaitAsync(TimeSpan.FromSeconds(5));
+        Require(attempts == 2 && notices == 0 && !IsRunning(executable),
+            "A successful second attempt must continue without a manual-exit prompt.");
+
+        Prepare(executable, "tree");
+        var directory = Path.GetDirectoryName(executable)!;
+        var oldMarkers = Directory.GetFiles(directory, "child-*.ready").ToHashSet();
+        await controller.OpenAsync(CancellationToken.None);
+        await WaitUntilReadyAsync(executable);
+        await UntilAsync(() => Directory.GetFiles(directory, "child-*.ready").Count(path => !oldMarkers.Contains(path)) == 2);
+        var children = Directory.GetFiles(directory, "child-*.ready").Where(path => !oldMarkers.Contains(path))
+            .Select(path => Process.GetProcessById(int.Parse(Path.GetFileNameWithoutExtension(path)[6..]))).ToArray();
+        attempts = 0; notices = 0;
+        var denied = new DesktopController(_ => Task.FromResult(new DesktopInstallation(executable))) {
+            TerminateProcess = _ => { Interlocked.Increment(ref attempts); throw new System.ComponentModel.Win32Exception(5); }
+        };
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var close = denied.CloseForSwitchAsync(cancel.Token, () => Interlocked.Increment(ref notices));
+        try {
+            await UntilAsync(() => Volatile.Read(ref notices) == 1);
+            Require(attempts == 2 && !close.IsCompleted, "Access denied must promptly enter manual waiting after exactly two attempts.");
+            using (var main = FindFixture(executable)) { main!.Kill(); await main.WaitForExitAsync(); }
+            await Task.Delay(1100);
+            Require(!close.IsCompleted && children.All(child => !child.HasExited) && attempts == 2 && notices == 1,
+                "Manual waiting must retain orphaned child identities and must not retry killing or repeat the prompt.");
+            foreach (var child in children) {
+                if (!child.HasExited) child.Kill(entireProcessTree: true);
+                await child.WaitForExitAsync();
+            }
+            await close.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally {
+            cancel.Cancel();
+            try { await close; } catch (OperationCanceledException) { }
+            foreach (var child in children) {
+                if (!child.HasExited) { child.Kill(entireProcessTree: true); await child.WaitForExitAsync(); }
+                child.Dispose();
+            }
+        }
+
+        Prepare(executable, "headless");
+        await controller.OpenAsync(CancellationToken.None);
+        await WaitUntilReadyAsync(executable);
+        notices = 0; attempts = 0;
+        using var cancelled = new CancellationTokenSource();
+        var pending = denied.CloseForSwitchAsync(cancelled.Token, () => Interlocked.Increment(ref notices));
+        await UntilAsync(() => Volatile.Read(ref notices) == 1);
+        cancelled.Cancel();
+        try { await pending; throw new Exception("Cancelled manual waiting must not succeed."); }
+        catch (OperationCanceledException) { }
+        Require(IsRunning(executable) && attempts == 2, "Cancelling observation must leave the client running.");
+        await controller.CloseAsync(CancellationToken.None);
+
+        var self = new DesktopController(_ => Task.FromResult(new DesktopInstallation(Environment.ProcessPath!)));
+        try {
+            await self.CloseForSwitchAsync(CancellationToken.None, () => throw new Exception("Self-protection must not enter waiting."));
+            throw new Exception("A tree containing the switcher must never close successfully.");
+        }
+        catch (IOException ex) when (ex.Message.Contains("切换器自身")) { }
+        Console.WriteLine("PASS: second-attempt success, access-denied manual exit, retained orphan children, single prompt, bounded kills, cancellation and self-protection.");
     }
 
     private static async Task VerifyCancellationAsync(DesktopController controller, string executable)

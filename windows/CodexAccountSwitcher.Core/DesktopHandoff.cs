@@ -1,9 +1,12 @@
 namespace CodexAccountSwitcher.Core;
 
-public enum DesktopHandoffPhase { Switching, Starting, Recovering, Finishing, Completed }
+public enum DesktopHandoffPhase { Switching, Starting, Recovering, Finishing, Completed, WaitingForExit }
 
 public sealed record DesktopHandoffState(Guid ID, DateTimeOffset StartedAt, string Stage,
-    string Detail, bool CanEndWaiting = false, DesktopHandoffPhase Phase = DesktopHandoffPhase.Switching);
+    string Detail, bool CanEndWaiting = false, DesktopHandoffPhase Phase = DesktopHandoffPhase.Switching)
+{
+    public bool HasEndWaitingDelayElapsed(DateTimeOffset now) => now - StartedAt >= TimeSpan.FromSeconds(15);
+}
 
 public sealed partial class CoreClient
 {
@@ -23,7 +26,7 @@ public sealed partial class CoreClient
             }
             manualHandoff = manual;
             handoffFinished = false;
-            desktopHandoff = new(Guid.NewGuid(), DateTimeOffset.UtcNow, "正在准备账号切换", "请等待客户端启动和会话恢复完成。");
+            desktopHandoff = new(Guid.NewGuid(), now(), "正在准备账号切换", "请等待客户端启动和会话恢复完成。");
         }
         NotifyHandoff();
     }
@@ -56,12 +59,48 @@ public sealed partial class CoreClient
     public void EndDesktopWaiting()
     {
         lock (handoffLock) {
-            if (desktopHandoff?.CanEndWaiting != true || handoffWait == null) return;
+            if (desktopHandoff?.CanEndWaiting != true || !desktopHandoff.HasEndWaitingDelayElapsed(now())
+                || handoffWait == null) return;
             desktopHandoff = desktopHandoff with { CanEndWaiting = false, Stage = "正在结束等待",
-                Detail = "正在完成收尾。已发送的继续消息仍可能在客户端执行。" };
+                Detail = desktopHandoff.Phase == DesktopHandoffPhase.WaitingForExit
+                    ? "正在取消本次切换，原账号未更改。"
+                    : "正在完成收尾。已发送的继续消息仍可能在客户端执行。" };
             handoffWait.Cancel();
         }
         NotifyHandoff();
+    }
+
+    private async Task CloseDesktopForHandoffAsync(Guid id)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        lock (handoffLock) handoffWait = wait;
+        try {
+            await desktop.CloseForSwitchAsync(wait.Token, () => {
+                const string instruction = "请在右下角系统托盘（含隐藏图标）中右键 Codex 图标，选择“退出”。";
+                UpdateHandoff(id, "请手动退出 Codex", instruction
+                    + "\n正在检测客户端及相关子进程，退出后自动继续。账号尚未更改。", true, DesktopHandoffPhase.WaitingForExit);
+                MessageLog.Add("账号切换", "等待手动退出 Codex。" + instruction);
+                context.Post(_ => Notification?.Invoke("请手动退出 Codex", instruction + "退出后将自动继续切换账号。"), null);
+            });
+            // Commit close success under the same lock as cancellation: a stale cancel
+            // click must never cancel a subsequent credential write or reopen phase.
+            lock (handoffLock) {
+                wait.Token.ThrowIfCancellationRequested();
+                if (desktopHandoff?.ID == id)
+                    desktopHandoff = desktopHandoff with { CanEndWaiting = false, Phase = DesktopHandoffPhase.Switching,
+                        Stage = "正在切换账号", Detail = "客户端已退出，正在继续切换账号。" };
+                if (ReferenceEquals(handoffWait, wait)) handoffWait = null;
+            }
+            NotifyHandoff();
+        }
+        catch (OperationCanceledException) when (!lifetime.IsCancellationRequested) {
+            sessionRecovery.DiscardPending();
+            MessageLog.Add("账号切换", "已取消本次切换，原账号未更改。");
+            throw new IOException("已取消本次切换，原账号未更改。");
+        }
+        finally {
+            lock (handoffLock) { if (ReferenceEquals(handoffWait, wait)) handoffWait = null; }
+        }
     }
 
     private async Task ReopenAndRecoverAsync()

@@ -104,9 +104,14 @@ public sealed partial class MainWindow
         handoffElapsed = Text("", 10.5);
         handoffElapsed.SetResourceReference(TextBlock.ForegroundProperty, "HandoffSubtle");
         elapsed.Children.Add(dot); elapsed.Children.Add(handoffElapsed); footer.Children.Add(elapsed);
-        endHandoffWaiting = new Button { Content = "结束等待", Style = (Style)FindResource("HandoffEndWaiting") };
+        endHandoffWaiting = new Button { Content = "结束等待", Style = (Style)FindResource("HandoffEndWaiting"),
+            Visibility = Visibility.Hidden, IsEnabled = false };
         AutomationProperties.SetName(endHandoffWaiting, "结束等待");
-        endHandoffWaiting.Click += (_, _) => { client.EndDesktopWaiting(); UpdateHandoffView(); };
+        endHandoffWaiting.Click += (_, _) => {
+            if (client.DesktopHandoff is not { CanEndWaiting: true } state
+                || !state.HasEndWaitingDelayElapsed(DateTimeOffset.UtcNow)) return;
+            client.EndDesktopWaiting(); UpdateHandoffView();
+        };
         Grid.SetColumn(endHandoffWaiting, 1); footer.Children.Add(endHandoffWaiting);
         Grid.SetRow(footer, 6); handoffPanel.Children.Add(footer);
 
@@ -147,7 +152,8 @@ public sealed partial class MainWindow
             foreach (var combo in activeComboBoxes.ToArray()) combo.IsDropDownOpen = false;
             Mouse.Capture(null); Keyboard.ClearFocus(); handoffOverlay.Focus();
         }
-        handoffLayer!.Height = Math.Min(262, Math.Max(220, MaxHeight - 48));
+        var waitingForExit = state.Phase == DesktopHandoffPhase.WaitingForExit;
+        handoffLayer!.Height = Math.Min(waitingForExit ? 320 : 262, Math.Max(220, MaxHeight - 48));
         if (handoffDetailViewer == null) {
             handoffPanel!.Children.Remove(handoffNotes!);
             handoffDetailViewer = new ScrollViewer { Content = handoffNotes,
@@ -155,9 +161,9 @@ public sealed partial class MainWindow
             Grid.SetRow(handoffDetailViewer, 4); handoffPanel.Children.Add(handoffDetailViewer);
         }
 
-        var phase = Math.Clamp((int)state.Phase, 0, 3);
+        var phase = waitingForExit ? 0 : Math.Clamp((int)state.Phase, 0, 3);
         var completed = state.Phase == DesktopHandoffPhase.Completed;
-        var special = state.Stage.Contains("异常", StringComparison.Ordinal) || state.Stage == "正在结束等待";
+        var special = waitingForExit || state.Stage.Contains("异常", StringComparison.Ordinal) || state.Stage == "正在结束等待";
         var heading = completed ? "切换完成" : special ? state.Stage
             : new[] { "正在切换账号", "正在启动客户端", "正在恢复会话", "正在完成切换" }[phase];
         if ((renderedHandoffID != state.ID || renderedHandoffHeading != heading) && SystemParameters.ClientAreaAnimation)
@@ -178,16 +184,23 @@ public sealed partial class MainWindow
         var lines = state.Detail.Replace("\r", "", StringComparison.Ordinal).Split('\n');
         handoffDetail!.Text = lines[0];
         handoffHint!.Text = completed ? "即将恢复切换器的全部操作。"
+            : waitingForExit ? state.Stage == "正在结束等待" ? "完成取消后恢复操作，原账号未更改。"
+                : "退出后将自动继续切换，无需再次点击切换。"
             : state.Stage == "正在结束等待" ? "完成收尾后恢复操作，已发送的消息仍可能执行。"
             : new[] { "完成后将自动启动客户端，请稍候。", native.AutoContinueDesktopSessions
                     ? "启动完成后，将继续恢复之前的会话。" : "客户端就绪后，切换器将自动恢复操作。",
                 "全部确认后，切换器将自动恢复操作。", "客户端界面加载就绪后，自动完成切换。" }[phase];
         handoffExtra!.Text = string.Join("\n", lines.Skip(1));
         handoffExtra.Margin = new Thickness(0, handoffExtra.Text.Length == 0 ? 0 : 6, 0, 0);
-        var elapsed = DateTimeOffset.UtcNow - state.StartedAt;
+        var now = DateTimeOffset.UtcNow;
+        var elapsed = now - state.StartedAt;
         if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
         handoffElapsed!.Text = $"已等待 {(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
-        endHandoffWaiting!.IsEnabled = state.CanEndWaiting;
+        var showEndWaiting = state.HasEndWaitingDelayElapsed(now);
+        endHandoffWaiting!.Content = waitingForExit ? "取消本次切换" : "结束等待";
+        AutomationProperties.SetName(endHandoffWaiting, (string)endHandoffWaiting.Content);
+        endHandoffWaiting!.Visibility = showEndWaiting ? Visibility.Visible : Visibility.Hidden;
+        endHandoffWaiting.IsEnabled = showEndWaiting && state.CanEndWaiting;
         if (IsVisible && WindowState != WindowState.Minimized) handoffTimer!.Start(); else handoffTimer!.Stop();
     }
 }

@@ -39,6 +39,7 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     private readonly Func<bool> autoContinueDesktopSessions;
     private readonly Func<bool> autoSwitchAllowed;
     private readonly DesktopSessionRecovery sessionRecovery;
+    private readonly Func<DateTimeOffset> now;
     private int nextID;
     private int disposing;
     public AccountSnapshot State { get; private set; } = AccountSnapshot.Empty;
@@ -49,8 +50,10 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
     public event Action<string, string>? Notification;
 
     public CoreClient(string hostPath, string dataPath, string? activeHome = null, Func<bool>? autoContinueDesktopSessions = null,
-        Func<bool>? autoSwitchAllowed = null, ApplicationLog? messageLog = null, DesktopController? desktopController = null)
+        Func<bool>? autoSwitchAllowed = null, ApplicationLog? messageLog = null, DesktopController? desktopController = null,
+        Func<DateTimeOffset>? now = null)
     {
+        this.now = now ?? (() => DateTimeOffset.UtcNow);
         desktop = desktopController ?? new(ct => DesktopController.DiscoverAsync(ct), allowMissingInstallation: true);
         this.dataPath = dataPath;
         MessageLog = messageLog ?? new ApplicationLog(dataPath);
@@ -116,6 +119,10 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
         try {
             await WriteAsync(buildCommand(id));
             return await completion.Task.WaitAsync(lifetime.Token);
+        } catch (OperationCanceledException) when (completion.Task.IsCompleted) {
+            // The reader completes pending requests before cancelling the connection.
+            // If cancellation wins the wait, preserve the response or error it already received.
+            return await completion.Task;
         } finally { pending.TryRemove(id, out _); }
     }
 
@@ -200,6 +207,8 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
                     case "protocolError": throw new IOException("账号后台通信失败。");
                 }
             }
+        } catch (JsonException ex) {
+            failure = new IOException("账号后台通信失败。", ex);
         } catch (Exception ex) { failure = ex; }
         finally {
             foreach (var completion in pending.Values) completion.TrySetException(failure);
@@ -235,7 +244,7 @@ public sealed partial class CoreClient : IAccountClient, IAsyncDisposable
                     if (autoContinueDesktopSessions()) await sessionRecovery.CaptureAsync(lifetime.Token);
                     if (sessionRecovery.PreparationFailed) throw new IOException(sessionRecovery.Status);
                     MessageLog.RecordState("desktopResume", "会话恢复", sessionRecovery.Status);
-                    await desktop.CloseAsync(lifetime.Token);
+                    await CloseDesktopForHandoffAsync(handoffID);
                     break;
                 case "canAutoSwitch":
                     var eligibility = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

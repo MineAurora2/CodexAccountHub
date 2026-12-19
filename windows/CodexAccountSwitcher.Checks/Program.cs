@@ -2,9 +2,11 @@ using System.Security.AccessControl;
 using CodexAccountSwitcher.Checks;
 using CodexAccountSwitcher.Core;
 
-var handoffFixtureHome = Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_HOME");
-if (handoffFixtureHome != null && File.Exists(Path.Combine(handoffFixtureHome, "handoff-host-fixture")))
-    return await DesktopHandoffChecks.RunHostFixtureAsync(handoffFixtureHome);
+var fixtureHome = Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_HOME");
+if (fixtureHome != null && File.Exists(Path.Combine(fixtureHome, "host-exit-fixture")))
+    return await HostExitChecks.RunFixtureAsync(fixtureHome);
+if (fixtureHome != null && File.Exists(Path.Combine(fixtureHome, "handoff-host-fixture")))
+    return await DesktopHandoffChecks.RunHostFixtureAsync(fixtureHome);
 if (args.FirstOrDefault() == "desktop-handoff") {
     await DesktopHandoffChecks.RunAsync();
     return 0;
@@ -77,14 +79,7 @@ if (args.FirstOrDefault() == "desktop-close") {
 }
 
 if (args.FirstOrDefault() == "host-exit") {
-    var exitedHost = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "where.exe");
-    await using var client = new CoreClient(exitedHost, Path.GetTempPath());
-    try {
-        await client.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(5));
-        throw new Exception("An exited host must fail a pending command.");
-    }
-    catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
-    Console.WriteLine("PASS: an exited host completes pending commands with a failure.");
+    await HostExitChecks.RunAsync();
     return 0;
 }
 

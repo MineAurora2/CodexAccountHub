@@ -5,6 +5,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace CodexAccountSwitcher.Core;
 
+internal sealed class DesktopProcessSafetyException(string message) : IOException(message);
+
 internal static class DesktopProcessTree
 {
     // Capture only descendants of the already matched Desktop processes. A separately
@@ -25,7 +27,7 @@ internal static class DesktopProcessTree
         {
             var parent = processes[index];
             if (parent.Id == Environment.ProcessId)
-                throw new IOException("Codex 客户端进程树包含切换器自身。请手动关闭客户端后再切换，账号未更改。");
+                throw new DesktopProcessSafetyException("Codex 客户端进程树包含切换器自身。请手动关闭客户端后再切换，账号未更改。");
             DateTime parentStarted;
             try
             {

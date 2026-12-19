@@ -39,7 +39,8 @@ internal static partial class Program
             Assert(window.CurrentPage == "note" && client.Commands.Count == before && Application.Current.Windows.OfType<TwoFactorWindow>().Count() == 1,
                 "Navigation, stale callbacks, refresh and child-window entrypoints must not bypass the switch gate.");
             var end = All<Button>(window).Single(button => AutomationName(button) == "结束等待");
-            Assert(!end.IsEnabled, "Credential handoff must not expose a usable end-waiting action.");
+            Assert(end.Visibility == Visibility.Hidden && !end.IsEnabled,
+                "The end-waiting action must be hidden and disabled during the first 15 seconds.");
             window.UpdateLayout();
             var dots = All<WindowsLoadingDots>(window).ToArray();
             Assert(dots.Length == 4 && dots[0].IsActive && dots.Count(dot => dot.IsActive) == 1,
@@ -50,7 +51,23 @@ internal static partial class Program
             client.RaiseChanged(); window.UpdateLayout();
             Assert(dots[1].IsActive && !dots[0].IsActive && !dots[0].IsAnimating,
                 "Advancing the backend phase must complete the prior segment and stop its animation.");
+            end.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(end.Visibility == Visibility.Hidden && !end.IsEnabled && client.EndWaitingCalls == 0,
+                "An eligible stage and a stale click callback must not bypass the initial 15-second delay.");
             Render(window, Path.Combine(output, "desktop-handoff-starting-zh.png"));
+            client.DesktopHandoff = client.DesktopHandoff with { StartedAt = DateTimeOffset.UtcNow.AddSeconds(-14) };
+            client.RaiseChanged();
+            Assert(end.Visibility == Visibility.Hidden && !end.IsEnabled, "At 14 seconds the button must remain hidden.");
+            WaitForHandoffAnimation(2200);
+            Assert(end.Visibility == Visibility.Visible && end.IsEnabled,
+                "The existing timer must reveal the button after 15 seconds without a backend notification.");
+            var waitingState = client.DesktopHandoff;
+            client.DesktopHandoff = waitingState with { Phase = DesktopHandoffPhase.Switching, CanEndWaiting = false };
+            client.RaiseChanged();
+            end.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(end.Visibility == Visibility.Visible && !end.IsEnabled && client.EndWaitingCalls == 0,
+                "After 15 seconds credential switching must still reject end-waiting callbacks.");
+            client.DesktopHandoff = waitingState;
             client.DesktopHandoff = client.DesktopHandoff with { Phase = DesktopHandoffPhase.Recovering,
                 Stage = "正在恢复客户端会话", Detail = "已确认恢复 1/2 个", CanEndWaiting = true };
             client.RaiseChanged(); window.UpdateLayout();
@@ -119,10 +136,50 @@ internal static partial class Program
             Assert(dots.All(dot => !dot.IsActive && !dot.IsAnimating), "Finishing the handoff must stop and detach every dot animation.");
             Assert(ReferenceEquals(originalRoot, window.Content) && ReferenceEquals(originalBody, All<ScrollViewer>(window).First().Content),
                 "The waiting overlay must preserve the attached window root and scrolling body.");
+            client.DesktopHandoff = new(Guid.NewGuid(), DateTimeOffset.UtcNow, "正在等待客户端界面", "等待客户端就绪。",
+                true, DesktopHandoffPhase.Starting);
+            client.RaiseChanged();
+            end.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(end.Visibility == Visibility.Hidden && !end.IsEnabled && client.EndWaitingCalls == 1,
+                "A subsequent switch must restart the delay and reject callbacks from the previous switch.");
+            client.DesktopHandoff = null; client.RaiseChanged();
+            Assert(!window.IsBusy && editor.IsEnabled,
+                "A switch completed within 15 seconds must unlock normally without waiting for the button.");
         }
         finally { window.CloseForExit(); }
         VerifyHandoffScrollRecovery();
+        VerifyManualExitUI(output);
         Console.WriteLine("PASS: flat four-stage handoff, Windows three-dot motion, actual phase changes, hidden/finished animation cleanup, dark/narrow layouts, whole-window lock and preserved drafts.");
+    }
+
+    private static void VerifyManualExitUI(string output)
+    {
+        var client = new FixtureClient {
+            DesktopHandoff = new(Guid.NewGuid(), DateTimeOffset.UtcNow.AddSeconds(-16), "请手动退出 Codex",
+                "请在右下角系统托盘（含隐藏图标）中右键 Codex 图标，选择“退出”。"
+                + "\n正在检测客户端及相关子进程，退出后自动继续。账号尚未更改。", true, DesktopHandoffPhase.WaitingForExit)
+        };
+        var window = new MainWindow(client, native: FixtureSettings("ManualExit")) { MaxHeight = 420, Width = 320 };
+        try {
+            window.Show(); window.UpdateLayout();
+            var cancel = All<Button>(window).Single(button => AutomationName(button) == "取消本次切换");
+            Assert(window.IsBusy && cancel.IsEnabled && cancel.Visibility == Visibility.Visible
+                && All<TextBlock>(window).Any(text => text.Text == "请手动退出 Codex")
+                && All<TextBlock>(window).Any(text => text.Text.Contains("系统托盘"))
+                && All<TextBlock>(window).Any(text => text.Text.Contains("退出后将自动继续切换"))
+                && All<TextBlock>(window).Any(text => text.Text == "步骤 1 / 4"),
+                "Manual exit must explain tray exit, automatic continuation and the unchanged credential stage.");
+            Assert(cancel.TranslatePoint(new Point(), window).X + cancel.ActualWidth <= window.ActualWidth
+                && cancel.TranslatePoint(new Point(), window).Y + cancel.ActualHeight <= window.ActualHeight,
+                "The close-stage cancel action must remain visible at 320 DIP.");
+            Render(window, Path.Combine(output, "desktop-handoff-manual-exit-zh.png"));
+            cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(client.EndWaitingCalls == 1 && window.IsBusy && !cancel.IsEnabled,
+                "Close-stage cancellation must remain locked until backend cleanup.");
+            client.DesktopHandoff = null; client.RaiseChanged();
+            Assert(!window.IsBusy, "Cancelled close waiting must restore switcher operations.");
+        }
+        finally { window.CloseForExit(); }
     }
 
     private static void VerifyHandoffScrollRecovery()
