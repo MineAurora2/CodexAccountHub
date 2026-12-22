@@ -17,7 +17,7 @@
 ## 界面预览
 
 <p align="center">
-  <a href="assets/readme/switcher-screenshot.webp"><img src="assets/readme/switcher-screenshot.webp" alt="Codex账号切换器主窗口，展示启动按钮和四个演示账号的套餐、双周期额度及重置次数" width="612"></a>
+  <a href="assets/readme/switcher-window-preview.webp"><img src="assets/readme/switcher-window-preview.webp" alt="Codex账号切换器主窗口，展示启动按钮和四个演示账号的套餐、双周期额度及重置次数" width="612"></a>
 </p>
 
 截图中的账号、额度和日期均为演示数据。

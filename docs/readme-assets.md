@@ -7,7 +7,7 @@ README 顶部使用带项目 Logo 的首页横幅。「界面预览」展示切�
 | 海报 | 内容 | 生成提示词 |
 | --- | --- | --- |
 | [首页主图](../assets/readme/hero-fluent.webp) | 项目 Logo 和产品定位 | [提示词](../assets/readme/hero-fluent.prompt.txt) |
-| [界面截图](../assets/readme/switcher-screenshot.webp) | 四个 `example.test` 演示账号和虚构的额度、日期 | 隔离的 WPF 演示窗口 |
+| [界面截图](../assets/readme/switcher-window-preview.webp) | 四个 `example.test` 演示账号和虚构的额度、日期 | 隔离的 WPF 演示窗口 |
 
 两张图以 WebP 存放。主图随内容栏等比缩放。窗口截图以 612 像素为上限，在窄屏随内容栏缩小。两张图都可点击查看原图。
 
