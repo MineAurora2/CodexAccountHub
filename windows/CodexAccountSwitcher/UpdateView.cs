@@ -103,15 +103,15 @@ public sealed partial class MainWindow
             Style = (Style)FindResource("HandoffEndWaiting") };
         cancelUpdate.Click += (_, _) => native.CancelUpdate();
 
-        var panel = new DockPanel { Margin = new Thickness(28, 28, 28, 20) };
-        DockPanel.SetDock(cancelUpdate, Dock.Bottom);
+        var panel = new StackPanel {
+            Margin = new Thickness(28), MaxWidth = 520,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panel.Children.Add(header);
+        panel.Children.Add(updateProgress);
+        panel.Children.Add(updateDetail);
         panel.Children.Add(cancelUpdate);
-        var content = new StackPanel();
-        content.Children.Add(header);
-        content.Children.Add(updateProgress);
-        content.Children.Add(updateDetail);
-        panel.Children.Add(content);
-        updateOverlay = new Border { Child = panel, Visibility = Visibility.Collapsed, Focusable = true };
+        updateOverlay = new Border { Name = "UpdateOverlay", Child = panel, Visibility = Visibility.Collapsed, Focusable = true };
         updateOverlay.SetResourceReference(Border.BackgroundProperty, "ListSurface");
         layer.Children.Add(updateOverlay);
     }
@@ -124,16 +124,15 @@ public sealed partial class MainWindow
                 updateOverlay.Visibility = Visibility.Collapsed;
                 updateProgress!.Stop();
                 renderedUpdatePhase = null;
-                scrollViewer!.Visibility = Visibility.Visible;
+                shell!.Visibility = Visibility.Visible;
             }
             return;
         }
 
         if (handoffLayer == null) return;
         if (updateOverlay == null) CreateUpdateView(handoffLayer);
-        handoffLayer.Height = Math.Min(262, Math.Max(220, MaxHeight - 48));
         if (updateOverlay!.Visibility != Visibility.Visible) {
-            scrollViewer!.Visibility = Visibility.Hidden;
+            shell!.Visibility = Visibility.Hidden;
             updateOverlay.Visibility = Visibility.Visible;
             Mouse.Capture(null);
             Keyboard.ClearFocus();

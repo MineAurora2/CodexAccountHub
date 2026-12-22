@@ -36,12 +36,9 @@ internal static partial class Program
                 Assert(All<TextBlock>(button).Count() == 1 && All<TextBlock>(button).Single().Text == "\uE72C",
                     "Refresh must show only the refresh icon.");
                 if (page == "accounts") {
-                    var manage = All<Button>(window).Single(item => AutomationName(item) == "管理账号");
-                    var search = All<Button>(window).Single(item => AutomationName(item) == "搜索账号");
-                    Assert(bounds.X >= manage.TranslatePoint(new Point(), window).X + manage.ActualWidth
-                        && bounds.X + button.ActualWidth <= search.TranslatePoint(new Point(), window).X
-                        && Math.Abs(bounds.Y - search.TranslatePoint(new Point(), window).Y) < 1,
-                        "Refresh must sit in the top toolbar between Manage and Search.");
+                    var search = All<TextBox>(window).Single();
+                    Assert(bounds.X >= search.TranslatePoint(new Point(), window).X + search.ActualWidth,
+                        "Refresh must sit at the right edge of the search toolbar.");
                 }
                 var before = client.Commands.Count;
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -109,7 +106,7 @@ internal static partial class Program
         try {
             window.Show(); window.UpdateLayout();
             var root = window.Content;
-            var viewer = All<ScrollViewer>(window).Single();
+            var viewer = All<ScrollViewer>(window).Single(viewer => viewer.Content is StackPanel);
             var body = viewer.Content;
             viewer.ScrollToVerticalOffset(140); window.UpdateLayout();
             var offset = viewer.VerticalOffset;
@@ -128,11 +125,11 @@ internal static partial class Program
                 client.State = client.State with { IsMutating = busy };
                 client.RaiseChanged(); client.RaiseChanged(); client.RaiseChanged();
                 PumpBackground(); window.UpdateLayout();
-                Assert(ReferenceEquals(root, window.Content) && ReferenceEquals(viewer, All<ScrollViewer>(window).Single())
+                Assert(ReferenceEquals(root, window.Content) && ReferenceEquals(viewer, All<ScrollViewer>(window).Single(viewer => viewer.Content is StackPanel))
                     && ReferenceEquals(body, viewer.Content), "Polling must keep the native root, viewport and page body attached.");
                 Assert(Math.Abs(window.ActualHeight - height) < 1 && Math.Abs(viewer.VerticalOffset - offset) < 1,
                     "Background busy transitions must preserve window size and scroll position.");
-                Assert(All<Button>(window).Single(button => AutomationName(button) == "正常启动 Codex").IsEnabled == !busy,
+                Assert(All<Button>(window).Single(button => AutomationName(button) == "启动 Codex").IsEnabled == !busy,
                     "Coalescing refreshes must preserve operation locks and restore enabled buttons.");
             }
             client.State = client.State with { Accounts = client.State.Accounts.Select((row, index) => index == 0
@@ -171,7 +168,7 @@ internal static partial class Program
             foreach (var compact in new[] { false, true }) {
                 settings.CompactAccountView = compact; window.RefreshIfVisible(); PumpBackground(); window.UpdateLayout();
                 var rows = All<Button>(window).Where(button => button.Style == window.FindResource("AccountRow")).ToArray();
-                var title = All<TextBlock>(rows[0]).First(text => text.FontSize == 14);
+                var title = All<TextBlock>(rows[0]).First(text => text.FontSize == 13);
                 var unloaded = 0;
                 rows[0].Unloaded += (_, _) => unloaded++;
                 Pixels();
@@ -186,8 +183,8 @@ internal static partial class Program
                         }).ToArray()
                     };
                     client.RaiseChanged(); PumpBackground(); window.RefreshIfVisible(); window.UpdateLayout();
-                    Assert(unloaded == 0 && ReferenceEquals(title, All<TextBlock>(rows[0]).First(text => text.FontSize == 14)),
-                        $"Minute checks with fresh metadata must keep account controls attached (compact={compact}, tick={tick}, unloaded={unloaded}, sameTitle={ReferenceEquals(title, All<TextBlock>(rows[0]).First(text => text.FontSize == 14))}).");
+                    Assert(unloaded == 0 && ReferenceEquals(title, All<TextBlock>(rows[0]).First(text => text.FontSize == 13)),
+                        $"Minute checks with fresh metadata must keep account controls attached (compact={compact}, tick={tick}, unloaded={unloaded}, sameTitle={ReferenceEquals(title, All<TextBlock>(rows[0]).First(text => text.FontSize == 13))}).");
                     var after = Pixels();
                     Assert(before.SequenceEqual(after), $"Metadata-only minute checks must produce identical pixels (compact={compact}, tick={tick}, changedBytes={before.Zip(after).Count(pair => pair.First != pair.Second)}).");
                 }

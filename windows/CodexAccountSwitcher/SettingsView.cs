@@ -12,13 +12,16 @@ namespace CodexAccountSwitcher;
 public sealed partial class MainWindow
 {
     private int selectedSettingsTab;
+    private TabControl? settingsTabs;
 
     private void Settings(StackPanel body)
     {
         var tabs = new TabControl {
             Style = (Style)FindResource("SettingsTabs"),
-            Margin = new Thickness(20, 0, 20, 0),
+            Margin = new Thickness(12, 0, 12, 0),
+            Height = Math.Max(200, (ActualHeight > 0 ? ActualHeight : Height) - 160),
         };
+        settingsTabs = tabs;
         AutomationProperties.SetName(tabs, "设置分类");
         AddTab(T("settings_general"), GeneralSettings());
         AddTab("网络代理", ProxySettings());
@@ -40,7 +43,7 @@ public sealed partial class MainWindow
         body.Children.Add(tabs);
         var footer = Text("常规设置即时生效；代理修改需保存并重启。", 10.5, muted: true);
         footer.TextWrapping = TextWrapping.Wrap;
-        footer.Margin = new Thickness(20, 12, 20, 18);
+        footer.Margin = new Thickness(12, 12, 12, 14);
         body.Children.Add(footer);
 
         void AddTab(string title, StackPanel content)
@@ -49,7 +52,7 @@ public sealed partial class MainWindow
                 Header = title, Style = (Style)FindResource("SettingsTab"),
                 Content = new Border {
                     Background = B("ListSurface"), BorderBrush = B("Line"), BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(6), Padding = new Thickness(16), Child = content,
+                    CornerRadius = new CornerRadius(6), Padding = new Thickness(12), Child = content,
                     VerticalAlignment = VerticalAlignment.Top,
                 },
             };
@@ -87,6 +90,13 @@ public sealed partial class MainWindow
         panel.Children.Add(row);
     }
 
+    private Grid SettingsChoice(string title, Control control)
+    {
+        var label = Text(title); label.TextWrapping = TextWrapping.Wrap;
+        label.Margin = new Thickness(0, 0, 10, 0);
+        return Pair(label, control);
+    }
+
     private StackPanel GeneralSettings()
     {
         var settings = SettingsPanel(T("settings_general"));
@@ -99,7 +109,7 @@ public sealed partial class MainWindow
         var usageWindows = new[] { "fiveHour", "weekly" };
         var usageWindow = TrackedComboBox(new[] { T("five_hour"), T("weekly") }, State.Settings.StatusBarUsageWindow == "fiveHour" ? 0 : 1);
         usageWindow.SelectionChanged += (_, _) => { if (usageWindow.SelectedIndex >= 0) _ = Run("statusBarUsageWindow", language: usageWindows[usageWindow.SelectedIndex]); };
-        var usageWindowRow = Pair(Text(T("status_bar_usage_window")), usageWindow);
+        var usageWindowRow = SettingsChoice(T("status_bar_usage_window"), usageWindow);
         usageWindow.Width = 110;
         AutomationProperties.SetName(usageWindow, T("status_bar_usage_window"));
         usageWindowRow.Height = 44; settings.Children.Add(usageWindowRow);
@@ -126,7 +136,7 @@ public sealed partial class MainWindow
         var restartHint = Text("修改后需保存并重启软件。", 10.5, muted: true);
         restartHint.Margin = new Thickness(0, 8, 0, 0);
         settings.Children.Add(restartHint);
-        var proxyButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 8) };
+        var proxyButtons = new WrapPanel { Margin = new Thickness(0, 8, 0, 8) };
         var testProxy = Button("测试代理", async () => await TestProxyAsync());
         testProxy.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling && !startupProxyChecking;
         proxyButtons.Children.Add(testProxy);
@@ -170,7 +180,7 @@ public sealed partial class MainWindow
             try { await client.SetLowUsageThresholdAsync(lowUsage.SelectedIndex == 0 ? (int?)null : lowUsage.SelectedIndex); }
             catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
         };
-        var reminderRow = Pair(Text(T("low_usage_reminder")), lowUsage);
+        var reminderRow = SettingsChoice(T("low_usage_reminder"), lowUsage);
         lowUsage.Width = 100;
         reminderRow.Height = 44;
         settings.Children.Add(reminderRow);
@@ -207,10 +217,10 @@ public sealed partial class MainWindow
 
         void AddChoice(string title, ComboBox box)
         {
-            box.Width = 140;
+            box.Width = 120;
             box.IsEnabled = !IsBusy;
             AutomationProperties.SetName(box, title);
-            var row = Pair(Text(title), box);
+            var row = SettingsChoice(title, box);
             row.MinHeight = 42;
             panel.Children.Add(row);
         }
@@ -240,7 +250,7 @@ public sealed partial class MainWindow
             try { native.UpdateFrequency = frequencies[frequency.SelectedIndex]; }
             catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
         };
-        var frequencyRow = Pair(Text("检查频率"), frequency);
+        var frequencyRow = SettingsChoice("检查频率", frequency);
         frequencyRow.Height = 44;
         settings.Children.Add(frequencyRow);
         string hintText;

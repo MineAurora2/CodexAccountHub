@@ -49,8 +49,8 @@ internal sealed class BatchLoginWindow : Window
         retrySettings.Children.Add(retries);
         retrySettings.Children.Add(new TextBlock { Text = "首次失败后额外重试，0 为不重试", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
         top.Children.Add(retrySettings);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
-        foreach (var button in new[] { parse, start, resume, skip, cancel }) { button.Padding = new Thickness(8, 6, 8, 6); buttons.Children.Add(button); }
+        var buttons = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+        foreach (var button in new[] { parse, start, resume, skip, cancel }) { button.Padding = new Thickness(8, 6, 8, 6); button.Margin = new Thickness(0, 0, 8, 6); buttons.Children.Add(button); }
         top.Children.Add(buttons); DockPanel.SetDock(top, Dock.Top); body.Children.Add(top);
         var hint = new TextBlock { Text = "成功后明文保存密码及 2FA 密钥到本机账号目录。每次登录限时 10 分钟，重试间隔 2 秒；密码、2FA 或身份错误不重试。人工验证请操作浏览器，限流或网络故障会暂停队列。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
         DockPanel.SetDock(hint, Dock.Bottom); body.Children.Add(hint);

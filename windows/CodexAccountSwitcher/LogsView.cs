@@ -50,7 +50,7 @@ public sealed partial class MainWindow
     private StackPanel LogsSettings()
     {
         var panel = SettingsPanel("日志");
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         var refresh = Button("刷新日志", () => Render(preserveScroll: true));
         refresh.IsEnabled = true;
         actions.Children.Add(refresh);

@@ -130,6 +130,11 @@ public sealed class NativeSettings
 
     internal Task CheckUpdatesIfDueAsync() => NextAutomaticUpdateDelay() == TimeSpan.Zero
         ? CheckUpdatesAsync() : Task.CompletedTask;
+    public bool DarkAppearance
+    {
+        get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("DarkAppearance") is not int value || value != 0; }
+        set { using var key = Registry.CurrentUser.CreateSubKey(settingsKey); key.SetValue("DarkAppearance", value ? 1 : 0); }
+    }
     public bool CompactAccountView
     {
         get { using var key = Registry.CurrentUser.OpenSubKey(settingsKey); return key?.GetValue("CompactAccountView") is int number && number != 0; }

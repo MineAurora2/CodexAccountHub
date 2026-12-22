@@ -36,7 +36,7 @@ public sealed partial class MainWindow : Window
     private string? renderedAccountSignature;
     private string? renderedAccountStructure;
     private readonly Dictionary<Guid, StackPanel> accountDetails = [];
-    private TwoFactorWindow? twoFactorWindow;
+    private TwoFactorView? twoFactorView;
     private BatchLoginWindow? batchLoginWindow;
     private bool automatedBatchBusy;
     private bool refreshingAccounts;
@@ -86,8 +86,10 @@ public sealed partial class MainWindow : Window
         stalenessTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         stalenessTimer.Tick += (_, _) => RefreshIfVisible();
         Icon = System.Windows.Media.Imaging.BitmapFrame.Create(App.IconUri);
-        Title = App.DisplayName; Width = 420; SizeToContent = SizeToContent.Height;
-        WindowStyle = WindowStyle.SingleBorderWindow; ResizeMode = ResizeMode.CanMinimize;
+        ApplyAppearance();
+        Title = App.DisplayName; Width = 420; Height = Math.Min(560, SystemParameters.WorkArea.Height - 24);
+        MinWidth = 420; MinHeight = 440; SizeToContent = SizeToContent.Manual;
+        WindowStyle = WindowStyle.SingleBorderWindow; ResizeMode = ResizeMode.CanResize;
         Background = B("Surface"); ShowInTaskbar = true;
         Topmost = this.native.AlwaysOnTop;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -103,6 +105,7 @@ public sealed partial class MainWindow : Window
                 }
             } else {
                 stalenessTimer.Stop();
+                twoFactorView?.ClearSensitiveState();
             }
             UpdateOperationViews();
             QueueUpdatePrompt();
@@ -116,8 +119,9 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         };
-        Closed += (_, _) => { handoffTimer?.Stop(); twoFactorWindow?.Close(); batchLoginWindow?.Close(); stalenessTimer.Stop(); client.Changed -= QueueExternalChanged; this.native.Changed -= QueueExternalChanged; messageLog.Changed -= OnLogChanged; };
+        Closed += (_, _) => { handoffTimer?.Stop(); twoFactorView?.Dispose(); batchLoginWindow?.Close(); stalenessTimer.Stop(); client.Changed -= QueueExternalChanged; this.native.Changed -= QueueExternalChanged; messageLog.Changed -= OnLogChanged; };
         Render();
+        SizeChanged += (_, _) => UpdateSidebarWidth();
     }
 
     internal void RefreshIfVisible() { if (IsVisible) OnExternalChanged(); }
@@ -158,6 +162,7 @@ public sealed partial class MainWindow : Window
         CaptureMessages();
         QueueUpdatePrompt();
         if (native.IsInstalling) return;
+        if (page == "twofactor") return;
         if (page is "note" or "categories" || organizationDialogOpen) return;
         if (page is "accounts" or "manage" && renderedAccountSignature == AccountVisualSignature()) return;
         if (IsVisible && !isDragging && !activeComboBoxes.Any(box => box.IsDropDownOpen)
@@ -183,16 +188,14 @@ public sealed partial class MainWindow : Window
 
     public void CloseForExit() { closingForExit = true; Close(); }
 
-    internal void OpenTwoFactorWindow()
+    internal void OpenTwoFactorPage() => Navigate("twofactor");
+
+    private void TwoFactorPage(StackPanel body)
     {
-        if (IsContentLocked) return;
-        if (twoFactorWindow == null) {
-            twoFactorWindow = new TwoFactorWindow(clock, log: text => messageLog.RecordState("twoFactor", "2FA", text));
-            twoFactorWindow.Closed += (_, _) => twoFactorWindow = null;
-        }
-        twoFactorWindow.Show();
-        if (twoFactorWindow.WindowState == WindowState.Minimized) twoFactorWindow.WindowState = WindowState.Normal;
-        twoFactorWindow.Activate();
+        twoFactorView ??= new TwoFactorView(clock, log: text => messageLog.RecordState("twoFactor", "2FA", text));
+        if (twoFactorView.Parent is Border previous) previous.Child = null;
+        body.Children.Add(new Border { Margin = new Thickness(12, 0, 12, 12), Background = B("ListSurface"),
+            BorderBrush = B("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = twoFactorView });
     }
 
     internal void OpenBatchLogin()
@@ -209,7 +212,7 @@ public sealed partial class MainWindow : Window
     public void OpenWindow()
     {
         if (updatePrompt != null) { updatePrompt.Activate(); return; }
-        if (State.IsAddingAccount) Navigate("manage");
+        if (State.IsAddingAccount) Navigate("add");
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
@@ -246,7 +249,7 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetHelpText(button, (string)button.ToolTip);
         return button;
     }
-    public void Navigate(string destination) { if (IsContentLocked) return; page = destination; target = null; localError = null; Render(preserveScroll: false); }
+    public void Navigate(string destination) { if (IsContentLocked) return; if (page == "twofactor" && destination != page) twoFactorView?.ClearSensitiveState(); Keyboard.ClearFocus(); scrollViewer?.ScrollToTop(); page = destination; target = null; localError = null; Render(preserveScroll: false); }
     private async Task Run(string command, Guid? id = null, bool? value = null, string? language = null,
         Guid? targetAccountID = null)
     {
@@ -282,68 +285,35 @@ public sealed partial class MainWindow : Window
         activeComboBoxes.Clear();
         accountDetails.Clear();
         searchBox = null;
+        settingsTabs = null;
         var body = new StackPanel();
+        var title = page switch {
+            "accounts" => T("accounts"), "manage" => T("manage"), "add" => "添加账号",
+            "twofactor" => "2FA 验证码", "settings" => T("settings"), "categories" => O("organization_manage_categories", "标签与分组管理"),
+            "note" => T("edit_account_note"), _ => target == null ? T("accounts") : T(page + "_title").Replace("%@", target.Profile.ConfirmationTitle)
+        };
+        var heading = Text(title, 20, bold: true);
+        heading.MaxWidth = 250;
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 14, 12, 12) };
+        if (page is "note" or "categories" or "switch" or "remove") {
+            var back = Button("", () => Navigate(page == "switch" ? "accounts" : "manage"), "\uE72B");
+            AutomationProperties.SetName(back, T("back")); back.Margin = new Thickness(0, 0, 10, 0); header.Children.Add(back);
+        }
+        header.Children.Add(heading);
+        if (page is "accounts" or "manage") {
+            var count = Text($"{State.Accounts.Length} 个账号", 13, muted: true);
+            count.Margin = new Thickness(16, 0, 0, 0); header.Children.Add(count);
+        }
+        body.Children.Add(header);
         if (page == "accounts") {
-            var commands = new StackPanel { Orientation = Orientation.Horizontal };
-            commands.Children.Add(Button(T("manage"), () => Navigate("manage"), "\uE716"));
-            var refresh = RefreshAccountsButton();
-            refresh.Margin = new Thickness(8, 0, 0, 0);
-            commands.Children.Add(refresh);
-            commands.Children.Add(HomeSearchButton());
-            commands.Children.Add(CompactViewButton());
-            var twoFactor = Button("2FA", OpenTwoFactorWindow);
-            twoFactor.Margin = new Thickness(8, 0, 0, 0);
-            twoFactor.ToolTip = "2FA 双因素认证码生成器";
-            twoFactor.IsEnabled = true;
-            commands.Children.Add(twoFactor);
-            var settings = Button("", () => Navigate("settings"), "\uE713");
-            settings.IsEnabled = true;
-            settings.Margin = new Thickness(8, 0, 0, 0); settings.ToolTip = T("settings");
-            AutomationProperties.SetName(settings, T("settings"));
-            if (native.AvailableUpdate != null) {
-                var glyph = (UIElement)settings.Content; settings.Content = null;
-                var indicator = new Grid(); indicator.Children.Add(glyph);
-                indicator.Children.Add(new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, Fill = B("Accent"),
-                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -3, -4, 0) });
-                settings.Content = indicator;
-            }
-            commands.Children.Add(settings);
-            foreach (var command in commands.Children.OfType<Button>()) {
-                command.Padding = new Thickness(8, 6, 8, 6);
-                if (command.Margin.Left > 0) command.Margin = new Thickness(6, 0, 0, 0);
-            }
-            var heading = Pair(Text(T("accounts"), 20, bold: true), commands);
-            heading.Margin = new Thickness(20, 16, 20, 16); body.Children.Add(heading);
-            var launch = Button(NetworkProxy.Current.Enabled ? "通过代理启动 Codex" : "启动 Codex",
-                async () => await LaunchCodexAsync(), "\uE768");
-            var launchButtons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(20, 0, 20, 8) };
-            var normalLaunch = Button("正常启动 Codex", async () => await LaunchCodexAsync(normalLaunch: true), "\uE768");
-            normalLaunch.ToolTip = "按系统默认方式打开，不注入本工具代理；允许使用 Windows 系统代理。已运行的客户端会保持原来的网络方式。";
-            normalLaunch.Margin = new Thickness(0, 0, 8, 4);
-            normalLaunch.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling;
-            launchButtons.Children.Add(normalLaunch);
-            launch.Margin = new Thickness(0, 0, 0, 4);
-            launch.IsEnabled &= !State.IsAddingAccount && !native.IsInstalling;
-            launchButtons.Children.Add(launch);
-            body.Children.Add(launchButtons);
-        } else {
-            var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 16, 20, 16) };
-            header.Children.Add(Button("", () => Navigate(page is "remove" or "note" or "categories" ? "manage" : "accounts"), "\uE72B"));
-            AutomationProperties.SetName(header.Children[0], T("back"));
-            var title = target != null && page is "switch" or "remove"
-                ? T(page + "_title").Replace("%@", target.Profile.ConfirmationTitle)
-                : page == "categories" ? O("organization_manage_categories", "标签与分组管理")
-                : T(page switch { "settings" => "settings", "note" => "edit_account_note", _ => "accounts" });
-            var heading = Text(title, 20, bold: true); heading.Margin = new Thickness(12, 0, 0, 0); header.Children.Add(heading);
-            if (page == "manage") {
-                var refresh = RefreshAccountsButton();
-                refresh.Margin = new Thickness(0, 16, 20, 16);
-                body.Children.Add(Pair(header, refresh));
-            } else body.Children.Add(header);
+            OrganizationToolbar(body, false, AccountQuery.Apply(State, query).ToArray());
+            body.Children.Add(LaunchBar());
         }
         if (page is "switch" or "remove") Confirmation(body);
         else if (page == "categories") Categories(body);
         else if (page == "settings") Settings(body);
+        else if (page == "add") AddAccountPage(body);
+        else if (page == "twofactor") TwoFactorPage(body);
         else if (page == "note" && target is { } edited) EditNote(body, edited.Profile);
         else Accounts(body, page == "manage");
         if (scrollViewer == null) {
@@ -353,7 +323,12 @@ public sealed partial class MainWindow : Window
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
-            Content = new Border { Background = B("Surface"), Child = scrollViewer };
+            shell = new Grid();
+            shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SidebarExpanded ? 144 : 44) });
+            shell.ColumnDefinitions.Add(new ColumnDefinition());
+            sidebar = new Border(); shell.Children.Add(sidebar);
+            Grid.SetColumn(scrollViewer, 1); shell.Children.Add(scrollViewer);
+            Content = new Border { Background = B("Surface"), Child = shell };
         } else {
             // Keep the Window content, viewport and body attached. Replacing the Window
             // content during polling resets native sizing/layout and can flash white.
@@ -363,6 +338,9 @@ public sealed partial class MainWindow : Window
             foreach (var child in children) pageBody.Children.Add(child);
             ((Border)Content).Background = B("Surface");
         }
+        sidebar!.Child = BuildSidebar();
+        sidebar.Background = B("Sidebar");
+        Background = B("Surface");
         scrollViewer.ScrollToVerticalOffset(previousOffset);
         renderedAccountSignature = page is "accounts" or "manage" ? AccountVisualSignature() : null;
         renderedAccountStructure = page is "accounts" or "manage" ? AccountStructureSignature() : null;
@@ -398,7 +376,7 @@ public sealed partial class MainWindow : Window
             10.5, muted: true);
         if (presentation.NeedsUpdate(now)) label.Foreground = B("Warning");
         var badge = new Border {
-            CornerRadius = new CornerRadius(3), Background = B("Hover"), Padding = new Thickness(4, 2, 4, 2),
+            CornerRadius = new CornerRadius(3), Background = B("Selected"), Padding = new Thickness(4, 2, 4, 2),
             Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
             Child = label, ToolTip = presentation.FormatDetail(now, T, UiCulture)
         };
@@ -407,8 +385,18 @@ public sealed partial class MainWindow : Window
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition());
         line.Children.Add(badge);
+        if ((row.Profile.TagIDs ?? []).Contains(DegradedTagID)) {
+            var degraded = Text("降智", 10.5);
+            degraded.SetResourceReference(TextBlock.ForegroundProperty, "Danger");
+            var tag = new Border { Background = B("DangerSurface"), CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center, Child = degraded, ToolTip = "不参与自动切换，可手动切换" };
+            AutomationProperties.SetName(tag, "账号标签：降智");
+            line.ColumnDefinitions.Insert(1, new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(tag, 1); line.Children.Add(tag);
+        }
         identity.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(identity, 1);
+        Grid.SetColumn(identity, line.ColumnDefinitions.Count - 1);
         line.Children.Add(identity);
         return line;
     }
@@ -416,8 +404,8 @@ public sealed partial class MainWindow : Window
     private StackPanel BuildAccountDetails(AccountRow row, bool compact, bool manage)
     {
         var title = compact ? CompactAccountTitle(row) : row.DisplayTitle;
-        var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var name = Text(title, 14, bold: true);
+        var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 8, 0) };
+        var name = Text(title, 13, bold: true);
         name.ToolTip = compact && !string.IsNullOrWhiteSpace(row.Profile.Note) ? title + "\n备注：" + row.Profile.Note.Trim() : title;
         UIElement nameLine = compact || row.Profile.LabeledEmail == null ? WithPlanBadge(name, row) : name;
         if (compact) {
@@ -436,6 +424,10 @@ public sealed partial class MainWindow : Window
                 headerRight = StaleUsageWarning(staleError);
             } else {
                 headerRight = Text("", 10.5, muted: true);
+            }
+            if (row.Profile.Id == State.ActiveAccountID) {
+                var current = Text("当前使用", 10.5); current.Foreground = B("Accent");
+                headerRight = Pair(headerRight, new Border { Background = B("Selected"), CornerRadius = new CornerRadius(8), Padding = new Thickness(4, 1, 4, 1), Child = current });
             }
             details.Children.Add(Pair(nameLine, headerRight));
             if (row.Usage is { } usage) {
@@ -474,13 +466,13 @@ public sealed partial class MainWindow : Window
         if (query.GroupID != null && !(State.Groups ?? []).Any(g => g.Id == query.GroupID)) query.GroupID = null;
         var rows = AccountQuery.Apply(State, query).ToArray();
         selectedAccounts.IntersectWith(State.Accounts.Select(a => a.Profile.Id));
-        OrganizationToolbar(body, manage, rows);
+        if (manage) OrganizationToolbar(body, true, rows);
         var list = new StackPanel();
-        var compact = !manage && native.CompactAccountView;
+        var compact = false;
         var canReorder = manage && !batchMode && !query.HasFilter && query.Sort == AccountSort.Manual && State.Accounts.Length > 1;
         foreach (var row in rows) {
-            var avatar = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(4), Background = B("Hover"),
-                Child = Text(row.Initials, 11, bold: true) };
+            var avatar = new Border { Width = 28, Height = 32, CornerRadius = new CornerRadius(6), Background = B("Selected"),
+                Child = new TextBlock { Text = row.Initials, FontSize = 13, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
             ((TextBlock)avatar.Child).HorizontalAlignment = HorizontalAlignment.Center;
             var active = row.Profile.Id == State.ActiveAccountID;
             var title = compact ? CompactAccountTitle(row) : row.DisplayTitle;
@@ -488,7 +480,7 @@ public sealed partial class MainWindow : Window
             accountDetails[row.Profile.Id] = details;
             var grid = new Grid { MinHeight = compact ? 0 : manage ? 32 : 50 };
             if (!compact) {
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
                 grid.Children.Add(avatar);
                 Grid.SetColumn(details, 1);
             }
@@ -516,7 +508,7 @@ public sealed partial class MainWindow : Window
                 rowActions.Children.Add(action);
                 Grid.SetColumn(rowActions, 2);
                 grid.Children.Add(rowActions);
-                var item = new Border { Padding = new Thickness(16, 12, 16, 12), Child = grid };
+                var item = new Border { Padding = new Thickness(8, 10, 8, 10), Child = grid };
                 if (canReorder) {
                     var handle = Text("☰", 17, muted: true);
                     handle.Cursor = Cursors.SizeAll;
@@ -550,42 +542,24 @@ public sealed partial class MainWindow : Window
                             _ = Run("move", sourceID, targetAccountID: row.Profile.Id);
                     };
                 }
-                list.Children.Add(item);
+                item.Background = B("ListSurface"); item.CornerRadius = new CornerRadius(10);
+                item.BorderBrush = B("Line"); item.BorderThickness = new Thickness(1);
+                item.Margin = new Thickness(0, 0, 0, 10); list.Children.Add(item);
             } else {
                 var button = new Button { Content = grid, Style = (Style)FindResource("AccountRow"), Background = active ? B("Selected") : Brushes.Transparent, IsEnabled = !IsBusy };
-                if (compact) button.Padding = new Thickness(16, 8, 16, 8);
+                if (compact) button.Padding = new Thickness(8, 8, 8, 8);
                 AutomationProperties.SetName(button, title);
                 button.Click += (_, _) => { if (!IsHandoffLocked && !active) { target = row; page = "switch"; Render(); } };
                 var selection = new Border { Width = 3, Height = 24, Background = active ? B("Accent") : Brushes.Transparent,
                     HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
                 var rowContainer = new Grid(); rowContainer.Children.Add(button); rowContainer.Children.Add(selection);
-                list.Children.Add(rowContainer);
+                list.Children.Add(new Border { Child = rowContainer, CornerRadius = new CornerRadius(10),
+                    Background = B("ListSurface"), BorderBrush = B(active ? "Accent" : "Line"),
+                    BorderThickness = new Thickness(active ? 2 : 1), Margin = new Thickness(0, 0, 0, 8), ClipToBounds = true });
             }
         }
         if (rows.Length == 0) { var empty = Text(State.Accounts.Length == 0 ? T("no_accounts") : O("organization_no_matching_accounts", "没有符合条件的账号"), 12, muted: true); empty.Margin = new Thickness(12, 24, 12, 24); list.Children.Add(empty); }
-        body.Children.Add(new Border { Margin = new Thickness(20, 0, 20, 20), BorderBrush = B("Line"), BorderThickness = new Thickness(1),
-            Background = B("ListSurface"), CornerRadius = new CornerRadius(4), Child = list });
-        if (manage) {
-            var actions = new StackPanel { Margin = new Thickness(20, 0, 20, 20) };
-            var add = Button(T(State.IsAddingAccount ? "cancel_add_account" : "add_account"), () => _ = Run(State.IsAddingAccount ? "cancelAdd" : "add"), State.IsAddingAccount ? "\uE711" : "\uE710");
-            var hint = Text(T(State.IsAddingAccount ? "sign_in_pending_hint" : "sign_in_hint"), 12, muted: true);
-            hint.ToolTip = hint.Text;
-            hint.Margin = new Thickness(8, 0, 0, 0);
-            var addRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            addRow.ColumnDefinitions.Add(new ColumnDefinition());
-            addRow.Children.Add(add); Grid.SetColumn(hint, 1); addRow.Children.Add(hint);
-            add.IsEnabled &= !automatedBatchBusy;
-            actions.Children.Add(addRow);
-            var automatic = Button("批量自动登录", OpenBatchLogin);
-            automatic.IsEnabled = client is IAutomatedAccountClient && !IsBusy && !State.IsAddingAccount;
-            automatic.HorizontalAlignment = HorizontalAlignment.Left;
-            automatic.Margin = new Thickness(0, 0, 0, 8);
-            actions.Children.Add(automatic);
-            var register = Button(T("register_current_account"), () => _ = Run("register"));
-            register.IsEnabled &= !State.IsAddingAccount; register.HorizontalAlignment = HorizontalAlignment.Left;
-            actions.Children.Add(register); body.Children.Add(actions);
-        }
+        body.Children.Add(new Border { Margin = new Thickness(12, 0, 12, 12), Child = list });
     }
 
     private void EditNote(StackPanel body, Profile profile)
@@ -662,9 +636,9 @@ public sealed partial class MainWindow : Window
         } else {
             grid.Children.Add(Text(title, 10.5, muted: true));
         }
-        var track = new Grid { Height = 4, Margin = new Thickness(7, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
-        track.Children.Add(new Border { Background = B("Line"), CornerRadius = new CornerRadius(1) });
-        var fill = new Border { Background = B("Accent"), CornerRadius = new CornerRadius(1), HorizontalAlignment = HorizontalAlignment.Left };
+        var track = new Grid { Height = 6, Margin = new Thickness(7, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
+        track.Children.Add(new Border { Background = B("Track"), CornerRadius = new CornerRadius(3) });
+        var fill = new Border { Background = B("Accent"), CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left };
         track.Tag = percent;
         track.SizeChanged += (_, _) => fill.Width = track.ActualWidth * (int)track.Tag / 100.0;
         track.Children.Add(fill);

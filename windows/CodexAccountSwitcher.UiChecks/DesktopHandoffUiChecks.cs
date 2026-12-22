@@ -17,11 +17,9 @@ internal static partial class Program
         try {
             window.Show(); window.UpdateLayout();
             var originalRoot = window.Content;
-            var originalBody = All<ScrollViewer>(window).First().Content;
+            var originalBody = All<ScrollViewer>(window).First(viewer => viewer.Content is StackPanel).Content;
             var staleSettings = All<Button>(window).Single(button => AutomationName(button) == "设置");
             var staleAccount = All<Button>(window).Single(button => AutomationName(button) == client.State.Accounts[1].Profile.Email);
-            window.OpenTwoFactorWindow();
-            var twoFactor = Application.Current.Windows.OfType<TwoFactorWindow>().Single();
             window.Navigate("manage"); window.UpdateLayout();
             All<Button>(window).First(button => AutomationName(button) == "编辑账号资料")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -30,13 +28,13 @@ internal static partial class Program
             var before = client.Commands.Count;
             client.DesktopHandoff = new(Guid.NewGuid(), DateTimeOffset.UtcNow, "正在准备账号切换", "正在保存凭据，并核验目标账号。", false);
             client.RaiseChanged();
-            Assert(window.IsBusy && !editor.IsEnabled && !twoFactor.IsEnabled,
+            Assert(window.IsBusy && !editor.IsEnabled,
                 "The switch gate must immediately disable focused editors and existing child windows even without a busy backend snapshot.");
             window.Navigate("settings");
             staleSettings.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             staleAccount.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            window.RefreshUsage(); window.OpenTwoFactorWindow();
-            Assert(window.CurrentPage == "note" && client.Commands.Count == before && Application.Current.Windows.OfType<TwoFactorWindow>().Count() == 1,
+            window.RefreshUsage(); window.OpenTwoFactorPage();
+            Assert(window.CurrentPage == "note" && client.Commands.Count == before,
                 "Navigation, stale callbacks, refresh and child-window entrypoints must not bypass the switch gate.");
             var end = All<Button>(window).Single(button => AutomationName(button) == "结束等待");
             Assert(end.Visibility == Visibility.Hidden && !end.IsEnabled,
@@ -55,6 +53,11 @@ internal static partial class Program
             Assert(end.Visibility == Visibility.Hidden && !end.IsEnabled && client.EndWaitingCalls == 0,
                 "An eligible stage and a stale click callback must not bypass the initial 15-second delay.");
             Render(window, Path.Combine(output, "desktop-handoff-starting-zh.png"));
+            AssertProgressCentered(window, "AccountSwitchOverlay");
+            window.MaxHeight = 900; window.Height = 800; window.Width = 900; window.UpdateLayout();
+            AssertProgressCentered(window, "AccountSwitchOverlay");
+            Render(window, Path.Combine(output, "desktop-handoff-centered-zh.png"));
+            window.Width = 420; window.Height = 420; window.MaxHeight = 420; window.UpdateLayout();
             client.DesktopHandoff = client.DesktopHandoff with { StartedAt = DateTimeOffset.UtcNow.AddSeconds(-14) };
             client.RaiseChanged();
             Assert(end.Visibility == Visibility.Hidden && !end.IsEnabled, "At 14 seconds the button must remain hidden.");
@@ -130,10 +133,10 @@ internal static partial class Program
             Assert(client.EndWaitingCalls == 1 && window.IsBusy && !end.IsEnabled && !editor.IsEnabled,
                 "Ending waiting must stay locked until backend cleanup finishes.");
             client.DesktopHandoff = null; client.RaiseChanged(); PumpBackground();
-            Assert(!window.IsBusy && editor.IsEnabled && twoFactor.IsEnabled && editor.Text == "切换期间保留的草稿",
+            Assert(!window.IsBusy && editor.IsEnabled && editor.Text == "切换期间保留的草稿",
                 "Cleanup must restore child-window access and preserve the editor draft.");
             Assert(dots.All(dot => !dot.IsActive && !dot.IsAnimating), "Finishing the handoff must stop and detach every dot animation.");
-            Assert(ReferenceEquals(originalRoot, window.Content) && ReferenceEquals(originalBody, All<ScrollViewer>(window).First().Content),
+            Assert(ReferenceEquals(originalRoot, window.Content) && ReferenceEquals(originalBody, All<ScrollViewer>(window).First(viewer => viewer.Content is StackPanel).Content),
                 "The waiting overlay must preserve the attached window root and scrolling body.");
             client.DesktopHandoff = new(Guid.NewGuid(), DateTimeOffset.UtcNow, "正在等待客户端界面", "等待客户端就绪。",
                 true, DesktopHandoffPhase.Starting);
@@ -149,6 +152,19 @@ internal static partial class Program
         VerifyHandoffScrollRecovery();
         VerifyManualExitUI(output);
         Console.WriteLine("PASS: flat four-stage handoff, Windows three-dot motion, actual phase changes, hidden/finished animation cleanup, narrow layouts, whole-window lock and preserved drafts.");
+    }
+
+    private static void AssertProgressCentered(Window window, string name)
+    {
+        window.UpdateLayout();
+        var overlay = All<Border>(window).Single(border => border.Name == name);
+        var panel = (FrameworkElement)overlay.Child;
+        var position = panel.TranslatePoint(new Point(), overlay);
+        Assert(Math.Abs(position.X + panel.ActualWidth / 2 - overlay.ActualWidth / 2) < 1
+            && Math.Abs(position.Y + panel.ActualHeight / 2 - overlay.ActualHeight / 2) < 1,
+            name + " must keep its progress content horizontally and vertically centered after resizing.");
+        Assert(panel.ActualWidth <= 520 && panel.ActualHeight <= 360,
+            name + " must keep its progress content compact instead of stretching across the window.");
     }
 
     private static void VerifyManualExitUI(string output)
@@ -191,7 +207,7 @@ internal static partial class Program
         var window = new MainWindow(client, native: FixtureSettings("HandoffScroll")) { MaxHeight = 360 };
         try {
             window.Show(); window.UpdateLayout();
-            var viewer = All<ScrollViewer>(window).Single();
+            var viewer = All<ScrollViewer>(window).Single(viewer => viewer.Content is StackPanel);
             viewer.ScrollToVerticalOffset(200); PumpBackground(); window.UpdateLayout();
             var offset = viewer.VerticalOffset;
             var height = window.ActualHeight;

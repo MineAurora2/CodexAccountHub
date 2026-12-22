@@ -36,8 +36,11 @@ public sealed partial class MainWindow
     {
         root.Child = null;
         handoffLayer = new Grid();
-        handoffLayer.Children.Add(scrollViewer!);
-        handoffPanel = new Grid { Margin = new Thickness(28, 28, 28, 20) };
+        handoffLayer.Children.Add(shell!);
+        handoffPanel = new Grid {
+            Margin = new Thickness(28), MaxWidth = 520, MaxHeight = 360,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         foreach (var height in new[] { GridLength.Auto, new GridLength(20), new GridLength(31), new GridLength(22),
             new GridLength(1, GridUnitType.Star), new GridLength(24), new GridLength(30) })
             handoffPanel.RowDefinitions.Add(new RowDefinition { Height = height });
@@ -94,7 +97,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(endHandoffWaiting, 1); footer.Children.Add(endHandoffWaiting);
         Grid.SetRow(footer, 6); handoffPanel.Children.Add(footer);
 
-        handoffOverlay = new Border { Child = handoffPanel, Visibility = Visibility.Collapsed, MinHeight = 220, Focusable = true };
+        handoffOverlay = new Border { Name = "AccountSwitchOverlay", Child = handoffPanel, Visibility = Visibility.Collapsed, MinHeight = 220, Focusable = true };
         handoffOverlay.SetResourceReference(Border.BackgroundProperty, "ListSurface");
         handoffLayer.Children.Add(handoffOverlay); root.Child = handoffLayer;
         handoffTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -108,14 +111,12 @@ public sealed partial class MainWindow
         if (handoffOverlay == null) CreateHandoffView(root);
         var wasLocked = handoffOverlay!.Visibility == Visibility.Visible;
         var contentEnabled = state == null && !native.IsInstalling;
-        scrollViewer.IsEnabled = contentEnabled;
-        if (twoFactorWindow != null) twoFactorWindow.IsEnabled = contentEnabled;
+        shell!.IsEnabled = contentEnabled;
         foreach (var owned in OwnedWindows.Cast<Window>()) owned.IsEnabled = contentEnabled;
         handoffOverlay.Visibility = state == null ? Visibility.Collapsed : Visibility.Visible;
         if (state == null) {
             handoffTimer!.Stop();
             handoffProgress!.Stop();
-            if (!native.IsInstalling) handoffLayer!.Height = double.NaN;
             if (handoffDetailViewer != null) {
                 handoffDetailViewer.Content = null;
                 handoffPanel!.Children.Remove(handoffDetailViewer);
@@ -132,7 +133,6 @@ public sealed partial class MainWindow
             Mouse.Capture(null); Keyboard.ClearFocus(); handoffOverlay.Focus();
         }
         var waitingForExit = state.Phase == DesktopHandoffPhase.WaitingForExit;
-        handoffLayer!.Height = Math.Min(waitingForExit ? 320 : 262, Math.Max(220, MaxHeight - 48));
         if (handoffDetailViewer == null) {
             handoffPanel!.Children.Remove(handoffNotes!);
             handoffDetailViewer = new ScrollViewer { Content = handoffNotes,

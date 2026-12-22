@@ -11,6 +11,22 @@ private func quota(_ five: Double?, weekly: Double = 90, reset: Double = 500, fi
 private extension Double { var mapDate: Date { Date(timeIntervalSince1970: self) } }
 
 struct AutoSwitchPolicyTests {
+    @Test func degradedTargetsAreExcludedBeforeEveryStrategyAndRestoredWhenUntagged() {
+        let original = AccountProfile(id: UUID(), displayName: "current", email: nil, accountID: "a", createdAt: Date())
+        var degraded = AccountProfile(id: UUID(), displayName: "degraded", email: nil, accountID: "b", createdAt: Date())
+        let eligible = AccountProfile(id: UUID(), displayName: "eligible", email: nil, accountID: "c", createdAt: Date())
+        degraded.tagIDs = [AccountCategory.degradedTagID]
+        let usages = [original.id: quota(0), degraded.id: quota(100, reset: 100), eligible.id: quota(40, reset: 300)]
+        for strategy in [AutoSwitchStrategy.quotaPriority, .resetPriority, .sequential] {
+            let rules = AutoSwitchSettings(enabled: true, strategy: strategy)
+            #expect(AutoSwitchPolicy.target(accounts: [original, degraded, eligible], currentID: original.id, usages: usages, settings: rules) == eligible.id)
+            #expect(AutoSwitchPolicy.target(accounts: [original, degraded], currentID: original.id, usages: usages, settings: rules) == nil)
+        }
+        degraded.tagIDs = []
+        #expect(AutoSwitchPolicy.target(accounts: [original, degraded, eligible], currentID: original.id, usages: usages, settings: .init(enabled: true)) == degraded.id)
+        degraded.tagIDs = [UUID()]
+        #expect(AutoSwitchPolicy.allowsAutomaticTarget(degraded))
+    }
     @Test func defaultsAndLegacySettingsAndFractionalBoundary() throws {
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
         #expect(settings.autoSwitch == AutoSwitchSettings())
@@ -69,6 +85,81 @@ struct AutoSwitchPolicyTests {
 
 @MainActor
 struct AutoSwitchControllerTests {
+    @Test func degradedHighQuotaIsSkippedAndRemovingTagRestoresAutomaticSwitch() async throws {
+        let f = try AutoFixture(); defer { f.clean() }
+        try await f.start()
+        try await f.model.organize(.init(action: "addTags", accountIDs: [f.profiles[1].id, f.profiles[2].id], tagIDs: [AccountCategory.degradedTagID]))
+        await f.client.set("a", [quota(0)])
+        await f.client.set("b", [quota(100)])
+        await f.client.set("c", [quota(100)])
+        f.gate.allowed = true
+        await f.check()
+        #expect(await f.desktop.calls.isEmpty)
+        #expect(f.model.activeAccountID == f.profiles[0].id)
+        #expect(f.model.automaticSwitchStatus?.contains("降智") == true)
+        try await f.model.organize(.init(action: "removeTags", accountIDs: [f.profiles[2].id], tagIDs: [AccountCategory.degradedTagID]))
+        await f.check()
+        #expect(f.model.activeAccountID == f.profiles[2].id)
+        #expect(await f.desktop.calls == ["close", "open"])
+    }
+
+    @Test func taggingCurrentAccountDoesNotForceSwitchAndManualSwitchRemainsAllowed() async throws {
+        let f = try AutoFixture(); defer { f.clean() }
+        try await f.start()
+        try await f.model.organize(.init(action: "addTags", accountIDs: f.profiles.map(\.id), tagIDs: [AccountCategory.degradedTagID]))
+        await f.client.set("a", [quota(80)])
+        f.gate.allowed = true
+        await f.check()
+        #expect(f.model.activeAccountID == f.profiles[0].id)
+        #expect(await f.desktop.calls.isEmpty)
+        await f.model.switchAccount(to: f.profiles[1].id)
+        #expect(f.model.activeAccountID == f.profiles[1].id)
+        #expect(await f.desktop.calls == ["close", "open"])
+    }
+
+    @Test func addingDegradedTagDuringProbeCancelsBeforeDesktopHandoff() async throws {
+        let f = try AutoFixture(); defer { f.clean() }
+        try await f.start()
+        await f.client.set("a", [quota(0)])
+        await f.client.blockNextRead()
+        f.gate.allowed = true
+        f.model.requestAutomaticSwitchCheck()
+        await f.client.waitForBlockedRead()
+        let edit = Task { try await f.model.organize(.init(action: "addTags", accountIDs: [f.profiles[1].id, f.profiles[2].id], tagIDs: [AccountCategory.degradedTagID])) }
+        for _ in 0..<10 { await Task.yield() }
+        await f.client.releaseRead()
+        try await edit.value
+        await f.model.waitForAutomaticSwitchCheck()
+        await f.check()
+        #expect(await f.desktop.calls.isEmpty)
+        #expect(f.model.activeAccountID == f.profiles[0].id)
+    }
+
+    @Test func taggingTargetWhileFinalPlatformGateWaitsPreventsHandoff() async throws {
+        let f = try AutoFixture(); defer { f.clean() }
+        try await f.start()
+        await f.client.set("a", [quota(0)])
+        f.gate.allowed = true; f.gate.checks = 0
+        var gateReached = false
+        var release: CheckedContinuation<Void, Never>?
+        f.gate.onCheck = { count in
+            if count == 3 {
+                await withCheckedContinuation { continuation in
+                    release = continuation; gateReached = true
+                }
+            }
+        }
+        f.model.requestAutomaticSwitchCheck()
+        while !gateReached { await Task.yield() }
+        let edit = Task { try await f.model.organize(.init(action: "addTags", accountIDs: [f.profiles[1].id], tagIDs: [AccountCategory.degradedTagID])) }
+        for _ in 0..<10 { await Task.yield() }
+        release?.resume()
+        try await edit.value
+        await f.model.waitForAutomaticSwitchCheck()
+        #expect(await f.desktop.calls.isEmpty)
+        #expect(f.model.accounts.first(where: { $0.id == f.profiles[1].id })?.tagIDs?.contains(AccountCategory.degradedTagID) == true)
+        #expect(f.model.activeAccountID == f.profiles[0].id)
+    }
     @Test func quotaProbeNeverPublishesBusyStateAndManualEditCancelsIt() async throws {
         let f = try AutoFixture(); defer { f.clean() }
         try await f.start()

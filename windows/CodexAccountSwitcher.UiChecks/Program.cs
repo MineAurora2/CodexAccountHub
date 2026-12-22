@@ -31,7 +31,8 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         var readme = args.FirstOrDefault() == "--readme";
-        var output = Path.GetFullPath((readme ? args.ElementAtOrDefault(1) : args.FirstOrDefault()) ?? Path.Combine("windows", "artifacts", "ui"));
+        var appearance = args.FirstOrDefault() == "--appearance";
+        var output = Path.GetFullPath((readme || appearance ? args.ElementAtOrDefault(1) : args.FirstOrDefault()) ?? Path.Combine("windows", "artifacts", "ui"));
         try {
             Directory.CreateDirectory(output);
             var app = new App(false); app.InitializeComponent();
@@ -41,6 +42,7 @@ internal static partial class Program
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             if (readme) { GenerateReadmePosters(output); return 0; }
+            if (appearance) { VerifyAppearanceUI(output); VerifyCompactLayouts(output); VerifyOrganizationUI(output); VerifyBackgroundRefresh(output); VerifyDesktopHandoffUI(output); VerifyManualRefresh(output); return 0; }
             var client = new FixtureClient();
             var simulatedNow = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.FromHours(8));
             var window = new MainWindow(client, native: FixtureSettings(), clock: () => simulatedNow);
@@ -76,14 +78,14 @@ internal static partial class Program
             Render(window, Path.Combine(output, "accounts-zh.png"));
             Assert(All<TextBlock>(window).Any(text => text.Text.StartsWith("重置于 ") && text.Text.Contains("月")),
                 "Quota reset dates must stay Chinese under an English system culture.");
-            Assert(All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == "通过代理启动 Codex"),
-                "Home must provide an independent proxy launch button.");
-            Assert(All<Button>(window).Any(button => AutomationName(button) == "正常启动 Codex"),
-                "Home must also provide an independent normal launch button.");
+            Assert(All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == "启动 Codex"),
+                "Home must provide one unified launch button.");
+            Assert(All<Button>(window).Any(button => AutomationName(button) == "选择启动方式"),
+                "Home must provide launch mode selection.");
             Assert(All<Border>(window).Any(b => AutomationName(b) == "自动套餐：plus")
                 && All<Border>(window).Any(b => AutomationName(b) == "自动套餐：未知"),
                 "Home must show the live plan and an unknown badge after first-sync failure.");
-            Assert(Math.Abs(window.ActualWidth - 420) < 2 && window.ActualHeight < 360,
+            Assert(Math.Abs(window.ActualWidth - 420) < 2 && window.ActualHeight <= 560,
                 $"Home must be a compact 420 DIP window (actual {window.ActualWidth} × {window.ActualHeight}).");
             Assert(window.ShowInTaskbar && !window.Topmost && window.WindowStyle == WindowStyle.SingleBorderWindow,
                 "Windows must use a normal titled window visible in the taskbar.");
@@ -128,13 +130,7 @@ internal static partial class Program
             Assert(All<Border>(window).Any(b => AutomationName(b) == "自动套餐：plus"), "Manage must show automatic plan badges too.");
             Assert(All<TextBlock>(window).Count(text => text.Text.Contains("@example.test")) == 2, "Manage must show account email addresses.");
             Assert(!All<TextBlock>(window).Any(text => text.Text is "Personal" or "Studio"), "Manage must not duplicate the email with a display-name row.");
-            var addHint = All<TextBlock>(window).Single(text => text.Text == client.State.Text("sign_in_hint"));
-            var addButton = All<Button>(window).Single(button => System.Windows.Automation.AutomationProperties.GetName(button) == client.State.Text("add_account"));
-            var hintPosition = addHint.TranslatePoint(new Point(), window);
-            var addPosition = addButton.TranslatePoint(new Point(), window);
-            Assert(hintPosition.X >= addPosition.X + addButton.ActualWidth &&
-                hintPosition.Y >= addPosition.Y && hintPosition.Y + addHint.ActualHeight <= addPosition.Y + addButton.ActualHeight + 1,
-                "The sign-in hint must sit to the right of Add Account within the same row.");
+            Assert(All<Button>(window).Any(button => AutomationName(button) == "添加账号"), "Adding accounts must be available in the sidebar.");
             Assert(All<TextBlock>(window).Count(text => text.Text == "当前") == 1, "Manage identifies the active account.");
             var dragLabel = client.State.Text("drag_to_reorder");
             var handles = All<TextBlock>(window).Where(text => System.Windows.Automation.AutomationProperties.GetName(text) == dragLabel).ToArray();
@@ -300,7 +296,7 @@ internal static partial class Program
             window.Navigate("accounts");
             window.Hide();
             window.OpenWindow();
-            Assert(window.CurrentPage == "manage", "Reopening a pending login must restore its cancellation page.");
+            Assert(window.CurrentPage == "add", "Reopening a pending login must restore its cancellation page.");
             Render(window, Path.Combine(output, "pending-sign-in-reopened-zh.png"));
             Assert(All<Button>(window).Any(button => System.Windows.Automation.AutomationProperties.GetName(button) == client.State.Text("cancel_add_account") && button.IsEnabled),
                 "The pending login must remain cancellable after reopening.");
@@ -315,11 +311,12 @@ internal static partial class Program
             var customWindow = new MainWindow(client, native: FixtureSettings(), dataPath: customData);
             Assert(customWindow.DataPath == customData, "MainWindow must preserve the resolved custom dataPath.");
             customWindow.CloseForExit();
-            VerifyHomeSearchUI(output);
-            VerifyCompactAccountView(output);
+            VerifyAppearanceUI(output);
+            VerifyCompactLayouts(output);
             VerifyOrganizationUI(output);
             VerifyTwoFactorUI(output);
             VerifyPlanBadges(output);
+            VerifyDegradedTagUI(output);
             VerifyStartupSettingsUI(output);
             VerifyLogsUI(output);
             VerifyBackgroundRefresh(output);
@@ -477,93 +474,6 @@ internal static partial class Program
         Console.WriteLine("PASS: automatic plan badges in home and management, subscription states, notes, missing and long emails.");
     }
 
-    private static void VerifyTwoFactorUI(string output)
-    {
-        var now = DateTimeOffset.FromUnixTimeSeconds(29);
-        var client = new FixtureClient();
-        var main = new MainWindow(client, native: FixtureSettings(), clock: () => now);
-        TwoFactorWindow Tool() => Application.Current.Windows.OfType<TwoFactorWindow>().Single();
-        T Named<T>(Window window, string name) where T : FrameworkElement => All<T>(window).Single(c => c.Name == name);
-        void Click(Window window, string name) => Named<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        try {
-            Render(main, Path.Combine(output, "accounts-2fa-zh.png"));
-            var entry = All<Button>(main).Single(b => AutomationName(b) == "2FA");
-            entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var tool = Tool(); tool.UpdateLayout();
-            Assert(tool.IsVisible && main.IsEnabled && tool.ShowInTaskbar && !tool.Topmost && tool.Icon != null,
-                "2FA must open a nonmodal taskbar window with the application icon.");
-            var input = Named<TextBox>(tool, "TwoFactorSecret");
-            var code = Named<TextBlock>(tool, "TwoFactorCode");
-            var copy = Named<Button>(tool, "CopyTwoFactorCode");
-            Assert(input.Text == "" && !copy.IsEnabled && tool.IsTimerRunning, "2FA must start empty with a running refresh timer.");
-            tool.WindowState = WindowState.Minimized;
-            entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert(ReferenceEquals(tool, Tool()) && tool.WindowState == WindowState.Normal, "Repeated open must restore the same window.");
-            input.Text = "ER5HB5I72UDKN4VTRQI4HOLHYS7HHEZ2";
-            Assert(code.Text == "132976" && copy.IsEnabled && Named<ProgressBar>(tool, "TwoFactorProgress").Value == 1,
-                "A valid secret must immediately display its code and remaining time.");
-            now = now.AddSeconds(1);
-            var frame = new DispatcherFrame();
-            var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-            wait.Tick += (_, _) => { wait.Stop(); frame.Continue = false; };
-            wait.Start(); Dispatcher.PushFrame(frame);
-            Assert(code.Text == "766595" && Named<ProgressBar>(tool, "TwoFactorProgress").Value == 30,
-                "The time-step boundary must refresh the code and countdown.");
-            now = DateTimeOffset.FromUnixTimeSeconds(20000000000); tool.RefreshCode();
-            Assert(code.Text == "803698", "Refresh must recover directly after sleep or a large clock change.");
-            now = DateTimeOffset.FromUnixTimeSeconds(29); tool.RefreshCode();
-            Assert(code.Text == "132976", "Refresh must also handle a clock adjustment backwards.");
-            input.Text = "invalid!";
-            Assert(code.Text == "------" && !copy.IsEnabled && Named<ProgressBar>(tool, "TwoFactorProgress").Value == 0
-                && Named<TextBlock>(tool, "TwoFactorStatus").Text.Contains("无效"), "Invalid input must remove all old code state.");
-            input.Text = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-            Render(tool, Path.Combine(output, "two-factor-zh.png"));
-            Click(tool, "ClearTwoFactorSecret");
-            Assert(input.Text == "" && code.Text == "------" && !copy.IsEnabled && !input.CanUndo, "Clear must reset the input and code without retaining an undo copy.");
-            input.Text = "MY======";
-            main.Close();
-            Assert(!main.IsVisible && tool.IsVisible && tool.IsTimerRunning, "Hiding the main window must leave the tool usable.");
-            tool.Close();
-            Assert(input.Text == "" && code.Text == "------" && !tool.IsTimerRunning, "Closing must clear secrets and stop the timer.");
-            main.OpenTwoFactorWindow(); var reopened = Tool(); reopened.UpdateLayout();
-            Assert(!ReferenceEquals(tool, reopened) && Named<TextBox>(reopened, "TwoFactorSecret").Text == "", "Reopening must create an empty tool.");
-            main.CloseForExit();
-            Assert(!reopened.IsVisible && !reopened.IsTimerRunning, "Application exit must close the tool and its timer.");
-        }
-        finally {
-            foreach (var tool in Application.Current.Windows.OfType<TwoFactorWindow>().ToArray()) tool.Close();
-            if (Application.Current.Windows.OfType<MainWindow>().Contains(main)) main.CloseForExit();
-        }
-
-        string? copied = null;
-        var clipboardBusy = false;
-        var copyTool = new TwoFactorWindow(() => now, value => {
-            if (clipboardBusy) throw new System.Runtime.InteropServices.ExternalException("Clipboard busy");
-            copied = value;
-        });
-        try {
-            copyTool.Show(); copyTool.UpdateLayout();
-            Named<TextBox>(copyTool, "TwoFactorSecret").Text = "ER5HB5I72UDKN4VTRQI4HOLHYS7HHEZ2";
-            now = DateTimeOffset.FromUnixTimeSeconds(30);
-            Click(copyTool, "CopyTwoFactorCode");
-            Assert(copied == "766595" && Named<TextBlock>(copyTool, "TwoFactorStatus").Text == "验证码已复制。",
-                "Copy must recompute at click time, even before the timer refreshes.");
-            clipboardBusy = true;
-            Click(copyTool, "CopyTwoFactorCode");
-            Assert(Named<TextBlock>(copyTool, "TwoFactorStatus").Text.Contains("剪贴板暂时不可用"), "Clipboard failure must allow retry.");
-            clipboardBusy = false;
-            Click(copyTool, "CopyTwoFactorCode");
-            now = now.AddSeconds(4); copyTool.RefreshCode();
-            Assert(Named<TextBlock>(copyTool, "TwoFactorStatus").Text == "", "Copy feedback must expire.");
-            Named<TextBox>(copyTool, "TwoFactorSecret").Text = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-            Render(copyTool, Path.Combine(output, "two-factor-copy-zh.png"));
-        }
-        finally { copyTool.Close(); }
-        Console.WriteLine("PASS: 2FA window reuse, code refresh, validation, clipboard feedback, cleanup and main-window independence.");
-
-        static string AutomationName(DependencyObject value) => System.Windows.Automation.AutomationProperties.GetName(value);
-    }
-
     private static void VerifyHomeSearchUI(string output)
     {
         var client = new FixtureClient();
@@ -639,7 +549,6 @@ internal static partial class Program
         try {
             window.Show(); window.UpdateLayout();
             Assert(All<TextBlock>(window).Any(t => t.Text == "满血"), "Account tags must render as badges.");
-            Click("搜索账号");
             Search().Text = "studio"; window.UpdateLayout();
             Assert(All<TextBlock>(window).Any(t => t.Text == "studio@example.test") && !All<TextBlock>(window).Any(t => t.Text == "personal@example.test"), "Search must filter visible accounts.");
             Assert(Search().IsKeyboardFocused, "Search rerender must preserve input focus.");
@@ -648,7 +557,7 @@ internal static partial class Program
             Assert(Search().IsKeyboardFocused && Search().SelectionStart == 1 && Search().SelectionLength == 2 && Search().Text == "studio", "Background refresh must preserve search focus, text and selection.");
             Search().Text = "nothing matches"; window.UpdateLayout();
             Assert(All<TextBlock>(window).Any(t => t.Text == "没有符合条件的账号"), "Search must distinguish empty results.");
-            Click("清除条件"); window.Navigate("manage"); window.UpdateLayout();
+            Search().Text = ""; window.Navigate("manage"); window.UpdateLayout();
             Click("批量操作"); window.UpdateLayout(); Click("全选当前结果"); window.UpdateLayout();
             Assert(All<CheckBox>(window).Count(c => c.IsChecked == true) == 2, "Select visible must select all displayed accounts.");
             Search().Text = "personal"; window.UpdateLayout();

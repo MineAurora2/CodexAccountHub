@@ -13,6 +13,7 @@ namespace CodexAccountSwitcher;
 
 public sealed partial class MainWindow
 {
+    private static readonly Guid DegradedTagID = Guid.Parse("00000000-0000-4000-8000-000000000001");
     private string O(string key, string chinese) => State.Strings?.TryGetValue(key, out var value) == true ? value : chinese;
     private AccountQueryOptions query = new();
     private readonly HashSet<Guid> selectedAccounts = [];
@@ -77,7 +78,7 @@ public sealed partial class MainWindow
     {
         var badges = new WrapPanel();
         var group = (State.Groups ?? []).FirstOrDefault(g => g.Id == profile.GroupID);
-        var labels = (State.Tags ?? []).Where(t => (profile.TagIDs ?? []).Contains(t.Id)).Select(t => t.Name).ToList();
+        var labels = (State.Tags ?? []).Where(t => t.Id != DegradedTagID && (profile.TagIDs ?? []).Contains(t.Id)).Select(t => t.Name).ToList();
         if (group != null) labels.Insert(0, O("organization_group_prefix", "分组：") + group.Name);
         foreach (var label in labels) badges.Children.Add(new Border { CornerRadius = new CornerRadius(3), Background = B("Hover"),
             Padding = new Thickness(4, 2, 4, 2), Margin = new Thickness(0, 3, 4, 0), Child = Text(label, 10.5, muted: true) });
@@ -88,9 +89,9 @@ public sealed partial class MainWindow
 
     private void OrganizationToolbar(StackPanel body, bool manage, AccountRow[] rows)
     {
-        if (!manage && !homeSearchExpanded) return;
-        var panel = new StackPanel { Margin = new Thickness(20, 0, 20, 12) };
-        var search = new TextBox { Text = query.Search, MinHeight = 28, ToolTip = O("organization_search_email_note_tags_or_group", "搜索邮箱、备注、标签或分组") };
+
+        var panel = new StackPanel { Margin = new Thickness(12, 0, 12, 10) };
+        var search = new TextBox { Text = query.Search, MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(12, 4, 12, 4), ToolTip = O("organization_search_email_note_tags_or_group", "搜索邮箱、备注、标签或分组") };
         AutomationProperties.SetName(search, O("organization_search_accounts", "搜索账号"));
         searchBox = search;
         TextCompositionManager.AddPreviewTextInputStartHandler(search, (_, _) => searchCompositionActive = true);
@@ -111,16 +112,20 @@ public sealed partial class MainWindow
             UpdateLayout();
             if (next != null) { next.Focus(); next.CaretIndex = Math.Min(caret, next.Text.Length); }
         };
-        panel.Children.Add(Text(O("organization_search_accounts", "搜索账号"), 11, muted: true));
-        panel.Children.Add(search);
-        panel.Children.Add(Text($"显示 {rows.Length} / {State.Accounts.Length} 个账号", 11, muted: true));
-        var controls = new WrapPanel();
+        var refresh = RefreshAccountsButton(); refresh.Width = 34; refresh.Height = 32; refresh.Margin = new Thickness(8, 0, 0, 0);
+        search.Tag = "搜索账号（邮箱 / 备注）";
+        panel.Children.Add(Pair(search, refresh));
+        if (!manage) { body.Children.Add(panel); return; }
+        var resultCount = Text($"显示 {rows.Length} / {State.Accounts.Length} 个账号", 11, muted: true);
+        resultCount.Margin = new Thickness(0, 10, 0, 8); panel.Children.Add(resultCount);
+        var controls = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
         controls.Children.Add(Button(O("organization_filter_and_sort", "筛选与排序"), () => { filtersExpanded = !filtersExpanded; Render(true); }));
         controls.Children.Add(Button(O("organization_clear_filters", "清除条件"), () => { query = new(); QueryChanged(); }));
         if (manage) {
             controls.Children.Add(Button(O("organization_manage_categories", "标签与分组管理"), () => Navigate("categories")));
             controls.Children.Add(Button(batchMode ? O("organization_exit_selection", "退出批量") : O("organization_select_accounts", "批量操作"), () => { batchMode = !batchMode; selectedAccounts.Clear(); Render(true); }));
         }
+        foreach (FrameworkElement control in controls.Children) control.Margin = new Thickness(0, 0, 6, 6);
         panel.Children.Add(controls);
         if (filtersExpanded) {
             var group = GroupPicker(query.GroupID);
@@ -151,6 +156,7 @@ public sealed partial class MainWindow
             actions.Children.Add(Button(O("organization_select_visible", "全选当前结果"), () => { selectedAccounts.UnionWith(rows.Select(r => r.Profile.Id)); Render(true); }));
             actions.Children.Add(Button(O("organization_clear_selection", "取消选择"), () => { selectedAccounts.Clear(); Render(true); }));
             actions.Children.Add(Button(O("organization_edit_selected", "设置所选账号"), OpenBatchEditor));
+            foreach (FrameworkElement action in actions.Children) action.Margin = new Thickness(0, 6, 6, 0);
             panel.Children.Add(actions);
         }
         body.Children.Add(panel);
@@ -195,7 +201,7 @@ public sealed partial class MainWindow
             panel.Children.Add(Text(kind == "tag" ? O("organization_tags", "标签") : O("organization_groups", "分组"), 16, bold: true));
             foreach (var item in kind == "tag" ? State.Tags ?? [] : State.Groups ?? []) {
                 var row = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
-                row.Children.Add(Text(item.Name, 13));
+                var name = Text(item.Name, 13); name.Margin = new Thickness(0, 0, 12, 0); row.Children.Add(name);
                 if (!item.BuiltIn) {
                     row.Children.Add(Button(O("organization_rename", "改名"), () => EditCategory(kind, item)));
                     row.Children.Add(Button(O("organization_delete", "删除"), async () => {
@@ -206,6 +212,7 @@ public sealed partial class MainWindow
                         await ChangeCategory(new("delete", kind, item.Id));
                     }));
                 }
+                foreach (FrameworkElement action in row.Children) action.Margin = new Thickness(0, 4, 8, 4);
                 panel.Children.Add(row);
             }
             panel.Children.Add(Button(kind == "tag" ? O("organization_new_tag", "新增标签") : O("organization_new_group", "新增分组"), () => EditCategory(kind, null)));

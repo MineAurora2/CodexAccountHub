@@ -96,6 +96,16 @@ internal static partial class Program
                     && All<WindowsLoadingDots>(progress).Count(dots => dots.IsActive) == 1 && window.IsBusy,
                     "The main window must show real download progress with the shared segment animation and lock account operations.");
                 Render(window, Path.Combine(output, "update-progress-zh.png"));
+                AssertOverlayCoverage(window, "UpdateOverlay");
+                AssertProgressCentered(window, "UpdateOverlay");
+                window.Height = 700; window.UpdateLayout(); AssertOverlayCoverage(window, "UpdateOverlay");
+                window.Width = 900; window.UpdateLayout(); AssertProgressCentered(window, "UpdateOverlay");
+                Render(window, Path.Combine(output, "update-progress-centered-zh.png"));
+                window.Width = 420;
+                window.Height = 440; window.UpdateLayout(); AssertOverlayCoverage(window, "UpdateOverlay");
+                AssertProgressCentered(window, "UpdateOverlay");
+                Render(window, Path.Combine(output, "update-progress-minimum-zh.png"));
+                window.Height = 560; window.UpdateLayout();
                 var activeDots = All<WindowsLoadingDots>(progress).Single(dots => dots.IsActive);
                 window.WindowState = WindowState.Minimized;
                 Assert(!activeDots.IsAnimating, "Minimized update progress must stop rendering animation frames.");

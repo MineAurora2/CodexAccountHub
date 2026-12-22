@@ -4,13 +4,12 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CodexAccountSwitcher.Core;
 
 namespace CodexAccountSwitcher;
 
-internal sealed class TwoFactorWindow : Window
+internal sealed class TwoFactorView : UserControl, IDisposable
 {
     private readonly Func<DateTimeOffset> clock;
     private readonly Action<string> copy;
@@ -27,18 +26,12 @@ internal sealed class TwoFactorWindow : Window
 
     internal bool IsTimerRunning => timer.IsEnabled;
 
-    internal TwoFactorWindow(Func<DateTimeOffset>? clock = null, Action<string>? copy = null, Action<string>? log = null)
+    internal TwoFactorView(Func<DateTimeOffset>? clock = null, Action<string>? copy = null, Action<string>? log = null)
     {
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
         this.copy = copy ?? Clipboard.SetText;
         this.log = log;
-        Title = "2FA 双因素认证码生成器";
-        Icon = BitmapFrame.Create(App.IconUri);
-        Width = 420; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        ShowInTaskbar = true;
-        SetResourceReference(BackgroundProperty, "Surface");
-        var body = new StackPanel { Margin = new Thickness(24) };
+        var body = new StackPanel { Margin = new Thickness(16) };
         body.Children.Add(new TextBlock { Text = "输入 Base32 密钥", Margin = new Thickness(0, 0, 0, 8) });
         AutomationProperties.SetName(secret, "2FA 密钥");
         body.Children.Add(secret);
@@ -53,18 +46,27 @@ internal sealed class TwoFactorWindow : Window
         buttons.Children.Add(copyButton); buttons.Children.Add(clear); body.Children.Add(buttons);
         status.Margin = new Thickness(0, 14, 0, 0); status.SetResourceReference(ForegroundProperty, "Muted");
         body.Children.Add(status);
-        var hint = new TextBlock { Text = "密钥仅在当前窗口使用，关闭后清空。验证码取决于电脑系统时间。", TextWrapping = TextWrapping.Wrap, FontSize = 11 };
+        var hint = new TextBlock { Text = "密钥仅在当前页面使用，离开页面或隐藏切换器后清空。验证码取决于电脑系统时间。", TextWrapping = TextWrapping.Wrap, FontSize = 11 };
         hint.SetResourceReference(ForegroundProperty, "Muted"); body.Children.Add(hint);
         Content = body;
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         timer.Tick += OnTick;
         secret.TextChanged += OnSecretChanged;
         Loaded += OnLoaded;
-        Closed += OnClosed;
+        Unloaded += OnUnloaded;
+        IsVisibleChanged += OnVisibilityChanged;
         RefreshCode();
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e) { timer.Start(); secret.Focus(); RefreshCode(); }
+    private void OnLoaded(object sender, RoutedEventArgs e) { if (IsVisible) timer.Start(); secret.Focus(); RefreshCode(); }
+    private void OnUnloaded(object sender, RoutedEventArgs e) => timer.Stop();
+    private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) { if (IsVisible && !closed) { timer.Start(); RefreshCode(); } else timer.Stop(); }
+
+    internal void ClearSensitiveState()
+    {
+        timer.Stop(); secret.Clear(); code.Text = "------"; countdown.Text = ""; status.Text = "";
+        progress.Value = 0; copyButton.IsEnabled = false; feedbackUntil = null;
+    }
     private void OnTick(object? sender, EventArgs e) => RefreshCode();
     private void OnSecretChanged(object sender, TextChangedEventArgs e) { feedbackUntil = null; RefreshCode(); }
 
@@ -103,13 +105,13 @@ internal sealed class TwoFactorWindow : Window
         feedbackUntil = clock().AddSeconds(3);
     }
 
-    private void OnClosed(object? sender, EventArgs e)
+    public void Dispose()
     {
         closed = true;
         timer.Stop(); timer.Tick -= OnTick;
         secret.TextChanged -= OnSecretChanged;
         copyButton.Click -= CopyCode;
-        Loaded -= OnLoaded; Closed -= OnClosed;
+        Loaded -= OnLoaded; Unloaded -= OnUnloaded; IsVisibleChanged -= OnVisibilityChanged;
         secret.Clear(); code.Text = "------"; countdown.Text = ""; status.Text = "";
         progress.Value = 0; copyButton.IsEnabled = false; feedbackUntil = null;
     }

@@ -932,7 +932,7 @@ open class AccountController {
     }
 
     private func refreshAutomaticCandidates(excluding originalID: UUID) async -> ([UUID: WeeklyUsage], Int) {
-        let candidates = accounts.filter { $0.id != originalID }
+        let candidates = accounts.filter { $0.id != originalID && AutoSwitchPolicy.allowsAutomaticTarget($0) }
         let homes = await store.profileHomes(for: candidates.map(\.id))
         var fresh: [UUID: WeeklyUsage] = [:]
         var unknown = 0
@@ -1002,7 +1002,7 @@ open class AccountController {
             guard let targetID = AutoSwitchPolicy.target(accounts: accounts, currentID: original.id, usages: fresh, settings: configured),
                   let target = accounts.first(where: { $0.id == targetID }) else {
                 let window = configured.window == .fiveHour ? "5 小时（缺失时回退每周）" : "每周"
-                let message = "没有符合条件的可用账号：\(window)剩余额度须高于 \(configured.threshold)%，有 5 小时额度的账号周剩余还须至少为 1%。"
+                let message = "没有符合条件的可用账号：\(window)剩余额度须高于 \(configured.threshold)%，有 5 小时额度的账号周剩余还须至少为 1%；带「降智」标签的账号不参与自动切换。"
                     + (unknown > 0 ? "\(unknown) 个账号额度查询失败或身份无效，额度未知。" : "")
                 automaticSwitchStatus = "无可用额度会话。" + message
                 automationNotice("empty-\(original.id)", title: "无可用额度会话", message: message)
@@ -1022,7 +1022,9 @@ open class AccountController {
                 return
             }
             guard settings.autoSwitch == configured, activeAccountID == original.id,
-                  !automaticSwitchSuspended, !Task.isCancelled, !isMutating, !isAddingAccount else { return }
+                  !automaticSwitchSuspended, !Task.isCancelled, !isMutating, !isAddingAccount,
+                  let latestTarget = accounts.first(where: { $0.id == targetID }),
+                  AutoSwitchPolicy.allowsAutomaticTarget(latestTarget) else { return }
             isCheckingAutomaticQuota = false
             isMutating = true
             automaticSwitchStatus = "正在自动切换到 \(target.preferredTitle)…"

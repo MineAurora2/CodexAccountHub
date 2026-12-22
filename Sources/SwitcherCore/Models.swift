@@ -120,6 +120,7 @@ public struct AccountCategory: Codable, Equatable, Hashable, Sendable {
     public init(id: UUID = UUID(), name: String, builtIn: Bool = false) {
         self.id = id; self.name = name; self.builtIn = builtIn
     }
+    public static let degradedTagID = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
     public static let builtInTags: [AccountCategory] = [
         ("00000000-0000-4000-8000-000000000001", "降智"),
         ("00000000-0000-4000-8000-000000000002", "满血"),

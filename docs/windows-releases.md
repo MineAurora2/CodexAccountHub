@@ -4,6 +4,8 @@
 
 发布标签使用 `v<主版本>.<次版本>.<修订版本>`。标签必须与 `Sources/SwitcherCore/Models.swift` 中的版本以及 `windows/Directory.Build.props` 一致，由 `scripts/validate-release-tag.mjs` 校验。
 
+若明确要求原样发布已编译文件，且其内部版本对应的正式版已存在，可使用独立的预发布标签（如 `v0.2.20-ui.1`）。发布说明必须写明 EXE 内部版本；保留旧正式版，不设为 Latest，不生成或上传自动更新清单。此路径不经过仅接受稳定版标签的签名更新流程。
+
 ## 检查和打包
 
 本仓库当前使用本地发布流程。运行 `scripts/run-tests.ps1` 检查构建、Swift 测试、脚本测试、代理、模拟进程、界面和更新行为，再通过 `scripts/package-windows.ps1` 生成包含全部运行时的 EXE。若检查受本机运行环境限制，应在发布说明中明确记录。

@@ -27,6 +27,9 @@ public struct AutoSwitchSettings: Codable, Equatable, Sendable {
 }
 
 public enum AutoSwitchPolicy {
+    public static func allowsAutomaticTarget(_ account: AccountProfile) -> Bool {
+        !(account.tagIDs ?? []).contains(AccountCategory.degradedTagID)
+    }
     public struct Reading: Sendable {
         public let percent: Double
         public let resetsAt: Date?
@@ -52,7 +55,8 @@ public enum AutoSwitchPolicy {
     public static func target(accounts: [AccountProfile], currentID: UUID, usages: [UUID: WeeklyUsage],
                               settings: AutoSwitchSettings) -> UUID? {
         let eligible = accounts.enumerated().compactMap { index, account -> (Int, UUID, Reading)? in
-            guard account.id != currentID, let usage = usages[account.id], isCandidate(usage, settings: settings),
+            guard account.id != currentID, allowsAutomaticTarget(account),
+                  let usage = usages[account.id], isCandidate(usage, settings: settings),
                   let value = reading(usage, settings: settings) else { return nil }
             return (index, account.id, value)
         }

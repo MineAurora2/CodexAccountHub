@@ -31,7 +31,7 @@ public sealed partial class MainWindow
         if (page is not ("accounts" or "manage") || renderedAccountStructure != AccountStructureSignature()) return false;
         foreach (var row in State.Accounts) {
             if (!accountDetails.TryGetValue(row.Profile.Id, out var details)) continue;
-            UpdatePresentation(details, BuildAccountDetails(row, page == "accounts" && native.CompactAccountView, page == "manage"), updatePlacement: false);
+            UpdatePresentation(details, BuildAccountDetails(row, false, page == "manage"), updatePlacement: false);
         }
         renderedAccountSignature = AccountVisualSignature();
         pendingBackgroundRender = false;
