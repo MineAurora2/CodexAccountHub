@@ -1,0 +1,56 @@
+Create a genuinely art-directed, premium Apple-product-page-inspired FLAT SOFTWARE POSTER, not a documentation sheet. One tall portrait composition, aspect 1:2, target 1536 x 3072. The product is "Codex账号切换器", a Windows desktop app. Audience: people viewing a GitHub README. Need a visually impressive hero-first layout, restrained typography, clean real software UI, elegant whitespace.
+
+REFERENCE IMAGES:
+1 = ACTUAL home/accounts interface; authoritative UI layout and data.
+2 = ACTUAL automation settings interface; authoritative controls and exact Chinese labels.
+3 = ACTUAL logs interface; authoritative stacked logs layout.
+These are references for FAITHFUL MICRO-RENDERING. Redraw the existing interface cleanly; do not paste raw screenshots. Preserve the real software's geometry and labels. Do not invent a new dashboard or a chat app. Mild refinements to type, hairline borders, spacing and radii only. DO NOT add macOS traffic-light buttons.
+
+The prior design failed because it was four identical text-heavy sections stacked like a manual. COMPLETELY change the composition. Build one editorial product launch poster with ONE dominant hero, a TWO-COLUMN middle feature composition, and ONE wide bottom log detail. Sophisticated hierarchy and proportion are critical. A reader should grasp it in seconds. This is a product showcase, not four tutorial pages.
+
+ART DIRECTION:
+Very clean WHITE and pale neutral gray #f5f5f7. Black #1d1d1f headlines, medium gray supporting labels, small amounts of blue from the ACTUAL software. Flat design. No gradient background, no thick blue borders, no blue numeric section badges, no pill-shaped marketing labels, no extra icons, no ornamental corner blobs. Do not outline all the sections. Use breathing room and understated light-gray surfaces to group related features. No perspective, glass, gloss, 3D effects or exaggerated shadows. This should look expensive and quietly precise. Chinese typography must be beautiful, sharp, well-spaced and consistent, with readable actual UI text.
+
+COMPOSITION AND EXACT MARKETING COPY:
+
+TOP 15%: generous clear white header, small product name "Codex账号切换器" at upper left or centered. Large two-line headline:
+"多账号管理，"
+"从容继续。"
+A single subdued line "Windows 10 / 11 x64".
+No other introductory copy.
+
+HERO approximately next 40%: one LARGE beautifully micro-rendered actual accounts/home UI from reference 1, straight-on, within a clean pale-gray stage. Fill most of the width so the interface is easy to see. Near its upper edge use concise feature heading "双周期额度，一目了然。" and no supporting paragraph.
+Keep the home UI very recognizable: top "账号", "管理账号" button, search/list icons, "2FA", gear; two launch buttons "正常启动 Codex", "通过代理启动 Codex"; first account row selected with pale-blue background and blue left bar; second account row white. Plan chips appear BEFORE email. Square letter avatars to the left. Two usage bars per account labeled "5 小时" and "7 天".
+Use ONLY these UI demonstration values: personal@example.test, plus, 32% / 83%; studio@example.test, pro, 76% / 64%. "有效至 2027-01-17". Keep some small gray reset details, tag chips "工作账号" and "满血" like the real layout. Progress bar fill corresponds to percentages. Do not add green "订阅有效" badges or "当前账号" pills. Preserve the true account row design.
+
+MIDDLE next 25%: TWO DIFFERENT but harmonized feature modules side by side on a very light neutral stage, strong negative space, slight asymmetric visual rhythm is allowed. The modules must look like deliberate product editorial tiles, not a diagram. Each has only one strong headline and a tightly cropped enlarged REAL UI DETAIL:
+
+Left module headline "低额度，自动切换。"
+Crop/re-render upper portion of actual automation panel (reference 2). Show exact rows and order:
+"低额度自动切换账号" and a simple gray off toggle
+"自动切换判断额度" selector "5 小时"
+"自动切换策略" selector "额度优先"
+"自动切换阈值" selector "5%"
+Crop OUT the long description. Label text must be accurate, not shorthand or random. Do not add fake strategy chips. It is permissible to vertically stack a label above its value only if needed to make the 2-column poster legible, but prefer matching the reference row arrangement.
+Small quiet caption beneath the illustration, outside UI: "默认关闭，按需开启"
+
+Right module headline "原会话，继续工作。"
+Crop/re-render the actual LOWER automation panel in reference 2. Its only featured interface control is the exact label "切换账号后自动继续客户端会话", with a simple gray off toggle to its right. Preserve the real control, use a 2-line wrap if needed. A muted explanatory snippet below the actual row: "切换前记录正在运行的客户端会话". No invented chat bubble, no task list, no arrows, no workflow doodles. Center this authentic settings-detail rendering with ample white space. Give it enough visual weight using larger scale, not by inventing a new interface.
+Small quiet caption outside the UI: "默认关闭，按需开启"
+
+BOTTOM next 17%: one wide editorial feature module with headline "每次切换，都有记录。"
+Show a wide focused actual log detail from reference 3, re-rendered with exact stacked two-line entries separated by fine rules. Above entries retain the actual small "日志" heading and two modest buttons "刷新日志" and "打开日志文件夹", but crop OUT the settings tabs, page-level title, back button and long introductory paragraph. Do not show a spreadsheet.
+Only TWO demo entries:
+gray "2026-12-18 10:00:25 · 会话恢复"
+black "已继续 1 个客户端会话。"
+gray "2026-12-18 10:00:15 · 自动切换"
+black "已自动切换到 studio@example.test。"
+Small discreet information symbols okay as in actual interface.
+
+FOOTER last 3%:
+"基于真实界面微渲染 · 演示数据"
+"仅继续切换前运行中的会话，无法恢复已终止的进程。"
+
+AVOID:
+No repeated full settings windows; no four identical stacked cards; no dense paragraphs; no long tutorial prose; no numbered steps; no big decorative blue areas; no fake invented dashboard controls; no real account data; no Apple logo or OpenAI logo; no mock hardware; no perspective; no watermarks. Do not use any text other than supplied copy and faithful small real UI labels.
+The key is beautiful professional composition with a clear focal point, adequate scale, meticulous Chinese typography and restrained Apple-style flat visual rhythm. Show all four capabilities but visually prioritize the home interface.

@@ -1,0 +1,53 @@
+Use case: ui-mockup / infographic-diagram.
+Create ONE complete, exceptionally polished, high-resolution vertical LONG product introduction poster for a Windows desktop application named "Codex账号切换器". Target canvas 1536 x 3840, portrait aspect ratio 2:5. Full-bleed opaque pale blue-white background. This is a newly designed software UI rendering, NOT a screenshot, NOT a photograph of a computer, NOT a collage of existing screenshots. The UI should be a beautiful high-fidelity conceptual rendering of the real app's features, with sensible controls and realistic software layout.
+
+ART DIRECTION:
+Premium restrained blue-and-white software editorial design. White rounded UI cards, cool very pale gray-blue backdrop, dark navy text, clear saturated blue emphasis, fine borders, subtle soft shadows. Crisp large Chinese sans-serif typography, restrained line icons. Mostly front-facing UI panels with only tiny dimensional layering. No people, no monitors, no keyboards, no decorative 3D objects. Maintain comfortable margins, balanced spacing, consistent typography and excellent legibility at 768px display width. A coherent flowing long composition with a header and FOUR numbered feature sections stacked vertically. Each section contains a strong headline, one brief supporting line, and a substantial attractive SOFTWARE INTERFACE RENDERING. Use generous card areas and concise UI labels, no dense paragraphs. The four sections must all be present. Do not repeat the entire app window four times; create focused, connected feature views.
+
+TOP HEADER exact text:
+"Codex账号切换器"
+"额度查看 · 自动切换 · 原会话继续 · 日志记录"
+Small badge: "Windows 10 / 11 x64"
+
+SECTION 01 — exact feature label "双周期额度与订阅"
+Headline: "双周期额度，清楚掌握"
+Supporting line: "5 小时与每周剩余 · 套餐、重置时间与订阅状态"
+UI: refined app account overview with two realistic white account cards:
+card one account "personal@example.test", plan "plus", selected active state marked "当前账号", quota bars explicitly labeled "5 小时" at "32%" and "每周" at "83%", small label "2 小时后重置", subscription "订阅有效".
+card two account "studio@example.test", plan "pro", quota bars labeled "5 小时" at "76%" and "每周" at "64%", small label "3 小时后重置", subscription "订阅有效".
+Progress bar filled lengths MUST match displayed percentages. Blue accents, neat plan chips and account icons. All these are fictional demo records.
+
+SECTION 02 — exact feature label "低额度自动切换账号"
+Headline: "低额度时，自动选下一个"
+Supporting line: "独立周期与阈值 · 三种选取策略"
+Small visible badge: "默认关闭，按需开启"
+UI: a clean "自动化" settings card, containing actual plausible controls with exact concise Chinese labels:
+"低额度自动切换账号" with a gray OFF toggle.
+"判断周期" dropdown showing "5 小时".
+"切换阈值" dropdown showing "5%".
+"选取策略" dropdown showing "额度优先".
+Below the card display three small strategy chips: "额度优先" "重置时间优先" "顺序模式".
+Small supporting caption: "客户端运行时每分钟检测"
+Do not imply the feature is enabled by default. This settings preview is OFF.
+
+SECTION 03 — exact feature label "切换后恢复客户端会话"
+Headline: "切换账号后，在原会话继续"
+Supporting line: "仅针对切换前正在运行的客户端会话"
+Small visible badge: "默认关闭，按需开启"
+UI: a stylized but realistic automation settings row "自动继续客户端会话" with a gray OFF toggle, above a clearly separate workflow demo panel. A legible horizontal four-step process: "记录" → "切换" → "启动" → "继续". A software conversation/task preview card below it with header "原客户端会话", a task line "继续处理剩余任务", and a blue outlined status chip "流程示意". Make the conversation rendering calm and professional. This is a diagram of an optional feature, not evidence of a real success. Do NOT claim terminated processes can resume.
+
+SECTION 04 — exact feature label "消息与日志集中查看"
+Headline: "切换与恢复，都有记录"
+Supporting line: "时间、来源、结果，一处查看"
+UI: tasteful app "日志" panel with small buttons "刷新日志" and "打开日志文件夹". A timeline or clean software log rows with information icons and these EXACT fictional examples in reverse chronological order:
+"10:00:25" source "会话恢复" message "已继续 1 个会话"
+"10:00:15" source "自动切换" message "已切换至 studio@example.test"
+"10:00:05" source "网络代理" message "代理连接成功"
+Add a small panel chip "演示记录". These are demo logs, not actual results. Do not add analytics charts, cloud-sync features or unsupported functions.
+
+FOOTER exact lines:
+"界面渲染示意 · 演示数据"
+"会话继续无法恢复已终止的进程"
+
+CONSTRAINTS:
+All Chinese text must be spelled correctly with clean glyphs, no gibberish. All text horizontal. All emails use example.test only. Do not add promises of uninterrupted tasks, zero-loss recovery, official OpenAI affiliation, real screenshots, download buttons, QR codes, URLs, version numbers, telemetry analytics or invented capabilities. Do not draw OpenAI or other brand logos. Do not add text beyond the supplied copy except minimal generic iconography. No watermark. Ensure the full header, all four sections and the footer are visible, no cropping. Use the full tall canvas; do not squash the design into a square.

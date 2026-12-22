@@ -35,6 +35,9 @@ internal static partial class Program
         try {
             Directory.CreateDirectory(output);
             var app = new App(false); app.InitializeComponent();
+#pragma warning disable WPF0001 // Verify the explicit WPF theme selected in App.xaml.
+            Assert(app.ThemeMode == ThemeMode.Light, "The application must always use the light theme.");
+#pragma warning restore WPF0001
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             if (readme) { GenerateReadmePosters(output); return 0; }
@@ -222,10 +225,10 @@ internal static partial class Program
                 Assert(All<ComboBox>(window).Single(box => AutomationName(box) == "检查频率").SelectedItem as string == choice,
                     "Update frequency must persist when the settings view is recreated.");
                 Assert(All<TextBlock>(window).Any(text => text.Text == (choice switch {
-                    "一天" => "每天检查一次，有新版本时显示蓝点。",
-                    "一周" => "每周检查一次，有新版本时显示蓝点。",
+                    "一天" => "每天检查一次，有新版本时弹窗提醒。",
+                    "一周" => "每周检查一次，有新版本时弹窗提醒。",
                     "不检查" => "已关闭自动检查，仍可手动检查更新。",
-                    _ => "每小时检查一次，有新版本时显示蓝点。",
+                    _ => "每小时检查一次，有新版本时弹窗提醒。",
                 })), "Update hints must reflect the selected frequency.");
                 Assert(All<Button>(window).Single(button => AutomationName(button) == "检查更新").IsEnabled,
                     "Manual update checks must stay available at every frequency.");
@@ -324,6 +327,7 @@ internal static partial class Program
             VerifyManualRefresh(output);
             VerifyUpdateFrequencyAsync().GetAwaiter().GetResult();
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
+            VerifyUpdatePresentation(output);
             BatchLoginUiChecks.Run(client);
             Console.WriteLine("PASS: native taskbar window, focus persistence, compact home, full-row confirmation, management, immediate settings and optional five-hour usage.");
             Console.WriteLine(output);
@@ -680,28 +684,7 @@ internal static partial class Program
 
             var payload = new byte[64_000];
             Random.Shared.NextBytes(payload);
-            var sha256 = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
-            const string version = "9.9.9";
-            const string tag = "v9.9.9";
-            var url = $"https://github.com/{WindowsUpdater.Repository}/releases/download/{tag}/{WindowsUpdater.AssetName}";
-
-            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            var pubSpki = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
-            var sig = Convert.ToBase64String(key.SignData(
-                WindowsUpdater.CanonicalPayload(version, tag, url, payload.Length, sha256),
-                HashAlgorithmName.SHA256,
-                DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
-
-            var manifestJson = JsonSerializer.Serialize(new
-            {
-                version,
-                tag,
-                url,
-                size = payload.Length,
-                sha256,
-                releaseNotesUrl = $"https://github.com/{WindowsUpdater.Repository}/releases/tag/{tag}",
-                signature = sig,
-            });
+            var (manifestJson, pubSpki) = MakeSignedUpdate(payload);
 
             // 1. Read-only install directory opens release page fallback.
             Uri? openedFallback = null;
@@ -777,8 +760,9 @@ internal static partial class Program
                 new UpdateRestartHooks(() => false, () => { }, () => { completed = true; return Task.CompletedTask; }),
                 relaunchInBackground: false,
                 updatesRoot);
-            Assert(!completed && !refusedSettings.IsInstalling && !Directory.EnumerateDirectories(updatesRoot).Any(),
-                "Refused restart must clean staging directory.");
+            Assert(!completed && !refusedSettings.IsInstalling && refusedSettings.UpdateError != null
+                && !Directory.EnumerateDirectories(updatesRoot).Any(),
+                "Refused restart must report the problem and clean the staging directory.");
 
             // 5. Helper launch failure cancels restart reservation, deletes staging, and surfaces original error.
             var cancelledReservation = false;
@@ -825,6 +809,23 @@ internal static partial class Program
         {
             if (Directory.Exists(root)) SecureFiles.DeleteOwnedDirectory(Path.GetTempPath(), root);
         }
+    }
+
+    private static (string Manifest, string PublicKey) MakeSignedUpdate(byte[] payload)
+    {
+        const string version = "9.9.9";
+        const string tag = "v9.9.9";
+        var url = $"https://github.com/{WindowsUpdater.Repository}/releases/download/{tag}/{WindowsUpdater.AssetName}";
+        var sha256 = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var signature = Convert.ToBase64String(key.SignData(
+            WindowsUpdater.CanonicalPayload(version, tag, url, payload.Length, sha256),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        var manifest = JsonSerializer.Serialize(new {
+            version, tag, url, size = payload.Length, sha256, signature,
+            releaseNotesUrl = $"https://github.com/{WindowsUpdater.Repository}/releases/tag/{tag}"
+        });
+        return (manifest, Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
     }
 
     private sealed class StubUpdateHandler(string manifestJson, Func<HttpContent> downloadContent) : HttpMessageHandler

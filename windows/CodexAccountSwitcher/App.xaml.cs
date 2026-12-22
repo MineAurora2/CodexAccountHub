@@ -8,7 +8,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Media;
 using System.Windows.Threading;
 using CodexAccountSwitcher.Core;
 using Microsoft.Win32;
@@ -75,7 +74,6 @@ public partial class App : Application
                 _ = Task.Run(() => WindowsUpdater.CleanupAfterUpdate(currentProcessPath, updatesRoot, cleanupStagingDir, cleanupWaitPid));
             }
 
-            ApplyTheme();
             NetworkProxy.Load(dataPath);
             native = new NativeSettings();
             client = new CoreClient(HostRuntime.Resolve(Assembly.GetExecutingAssembly()), dataPath,
@@ -88,7 +86,7 @@ public partial class App : Application
             var restartHooks = new UpdateRestartHooks(TryBeginUpdateRestart, CancelUpdateRestartReservation, CompleteUpdateRestartAsync);
             window = new MainWindow(client, native, restartHooks, dataPath, updatesRoot, launchedInBackground); MainWindow = window;
             activationListener = ThreadPool.RegisterWaitForSingleObject(activateWindow, (_, _) =>
-                Dispatcher.BeginInvoke(new Action(() => { if (!exiting && window != null) { ApplyTheme(); window.OpenWindow(); } })),
+                Dispatcher.BeginInvoke(new Action(() => { if (!exiting && window != null) window.OpenWindow(); })),
                 null, Timeout.Infinite, false);
             tray = new Forms.NotifyIcon { Text = DisplayName };
             RefreshTrayIcon();
@@ -96,14 +94,14 @@ public partial class App : Application
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
             trayMenu = new Forms.ContextMenuStrip();
             var openItem = new Forms.ToolStripMenuItem(DisplayName);
-            openItem.Click += (_, _) => { ApplyTheme(); window?.OpenWindow(); };
+            openItem.Click += (_, _) => window?.OpenWindow();
             var quitItem = new Forms.ToolStripMenuItem();
             quitItem.Click += (_, _) => _ = QuitAsync();
             trayMenu.Items.Add(openItem); trayMenu.Items.Add(new Forms.ToolStripSeparator()); trayMenu.Items.Add(quitItem);
             trayMenu.Opening += (_, _) => { quitItem.Text = client.State.Text("quit"); quitItem.Enabled = !(window?.IsBusy ?? false) && !(native?.IsInstalling ?? false); };
             tray.ContextMenuStrip = trayMenu;
             tray.MouseClick += (_, args) => {
-                if (args.Button == Forms.MouseButtons.Left) { ApplyTheme(); window?.OpenWindow(); }
+                if (args.Button == Forms.MouseButtons.Left) window?.OpenWindow();
             };
             client.Changed += RefreshTray;
             client.LowUsage += ShowLowUsageNotification;
@@ -173,7 +171,7 @@ public partial class App : Application
 
     private bool TryBeginUpdateRestart()
     {
-        if (exiting || updatingRestart || window?.IsBusy == true) return false;
+        if (exiting || updatingRestart || window?.IsAccountOperationBusy == true) return false;
         updatingRestart = true;
         return true;
     }
@@ -251,7 +249,7 @@ public partial class App : Application
         if (tray == null) return;
         if (cachedTaskbarVariant == null) {
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            // Taskbar appearance can differ from the application's light/dark theme.
+            // Keep the tray icon legible against the system taskbar background.
             cachedTaskbarVariant = key?.GetValue("SystemUsesLightTheme") is int light && light != 0 ? "light" : "dark";
         }
         var variant = cachedTaskbarVariant;
@@ -284,24 +282,6 @@ public partial class App : Application
     {
         if (e.Mode != PowerModes.Resume || Dispatcher.HasShutdownStarted) return;
         Dispatcher.BeginInvoke(new Action(() => { if (!exiting) window?.RefreshUsage(); }));
-    }
-    private static bool IsDark() {
-        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-        return key?.GetValue("AppsUseLightTheme") is int value && value == 0;
-    }
-    private void ApplyTheme() {
-        var dark = IsDark();
-        foreach (var pair in new[] { ("ListSurface", dark ? "#2D2D2D" : "#FFFFFF"), ("Surface", dark ? "#282828" : "#F5F5F5"), ("Ink", dark ? "#F5F5F5" : "#1A1A1A"),
-            ("Muted", dark ? "#BEBEBE" : "#666666"), ("Line", dark ? "#444444" : "#DDDDDD"),
-            ("Accent", dark ? "#60CDFF" : "#0067C0"), ("Selected", dark ? "#293F50" : "#E2EEFA"), ("Hover", dark ? "#15FFFFFF" : "#0C000000"),
-            ("Warning", dark ? "#FFB74D" : "#B25900"),
-            ("HandoffAccent", dark ? "#80ABFF" : "#326BED"), ("HandoffTrack", dark ? "#414750" : "#E9EDF2"),
-            ("HandoffSubtle", dark ? "#ADB5C0" : "#858D99"), ("HandoffButton", dark ? "#373D47" : "#F1F3F6") })
-        {
-            var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(pair.Item2);
-            if (Resources[pair.Item1] is SolidColorBrush brush && !brush.IsFrozen) brush.Color = color;
-            else Resources[pair.Item1] = new SolidColorBrush(color);
-        }
     }
     private async Task QuitAsync() {
         if (exiting || updatingRestart || window?.IsBusy == true || native?.IsInstalling == true) return;

@@ -24,9 +24,12 @@ public sealed partial class MainWindow
         if (native.IsChecking && !wasCheckingUpdates) messageLog.Add("更新", "正在检查软件更新。" );
         if (!native.IsChecking && wasCheckingUpdates && native.UpdateError == null)
             messageLog.Add("更新", native.AvailableUpdate is { } available ? "发现新版本 " + available.Version : "当前已是最新版本。");
-        if (native.IsInstalling)
-            messageLog.RecordState("updateProgress", "更新", native.DownloadPercent is { } percent
-                ? $"正在下载更新：{percent}%" : "正在准备或安装更新。");
+        if (native.InstallPhase is { } phase)
+            messageLog.RecordState("updateProgress", "更新", phase switch {
+                UpdateInstallPhase.Downloading => $"正在下载更新：{native.DownloadPercent}%",
+                UpdateInstallPhase.Verifying => "正在校验更新文件。",
+                _ => "准备安装并重启切换器。"
+            });
         else if (wasInstallingUpdates)
             messageLog.RecordState("updateProgress", "更新", "更新任务已结束。" );
         wasCheckingUpdates = native.IsChecking;

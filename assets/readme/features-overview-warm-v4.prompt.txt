@@ -1,0 +1,20 @@
+Edit this existing Chinese software product poster by CHANGING ONLY ITS COLOR PALETTE.
+The input image is the EDIT TARGET, not a loose reference. Preserve all composition, dimensions/aspect ratio, exact Chinese text, font sizes, line breaks, controls, proportions, margins, UI structures, account data, percentages, progress bar lengths, icons, buttons and settings states. Do NOT redesign, add, delete or rearrange anything.
+
+Requested palette: warm white + graphite black + small warm orange accents. Premium Apple-inspired FLAT style, restrained and warm, NOT a sepia filter.
+
+Specific recoloring:
+- Overall page background: warm white #FCFAF7, close to white, clean and fresh.
+- Section stages (large quota panel, two feature panels, bottom logs panel): extremely pale warm stone #F2EFEA with subtle separation from the page, no blue tint.
+- UI panel surfaces, button interiors, dropdowns: clean warm white #FFFEFC.
+- Main headings and UI primary text: graphite #252421, strong readable contrast.
+- Secondary text: neutral warm gray #706D67.
+- Borders and dividers: fine warm gray #DDD8D0.
+- ALL currently blue accents in the actual UI (quota bar fills and selected row left marker) become refined warm orange #D9833F. Orange appears only in these few accent locations, NOT as large background blocks.
+- Selected first account's currently pale blue row becomes subtle pale apricot #FAEBDD. Keep its contrast restrained.
+- Avatars and tag chips: muted warm-neutral stone #EAE4DB, dark gray lettering.
+- Off toggles MUST stay gray, not orange, with white knobs.
+- Progress tracks: pale neutral warm gray #DDD9D2.
+- No blue remains. No dark background. No broad orange gradients, glow, shiny effects, heavy shadows, tan wash, paper textures or extra decoration.
+
+Keep all four feature areas, product title, platform line, full footer and exact existing demonstration information. Maintain clear crisp typography and clean flat micro-rendered real app UI. All text must remain accurate and readable. Preserve the original tall 1:2 layout. Return the recolored poster only.

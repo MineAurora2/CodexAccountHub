@@ -16,7 +16,7 @@ public sealed partial class MainWindow
     private Border? handoffOverlay;
     private Grid? handoffLayer;
     private Grid? handoffPanel;
-    private Grid? handoffProgress;
+    private StageProgress? handoffProgress;
     private TextBlock? handoffHeading;
     private TextBlock? handoffStep;
     private TextBlock? handoffDetail;
@@ -27,9 +27,6 @@ public sealed partial class MainWindow
     private StackPanel? handoffNotes;
     private ScrollViewer? handoffDetailViewer;
     private DispatcherTimer? handoffTimer;
-    private readonly Border[] handoffBands = new Border[4];
-    private readonly WindowsLoadingDots[] handoffDots = new WindowsLoadingDots[4];
-    private readonly TextBlock[] handoffLabels = new TextBlock[4];
     private Guid? renderedHandoffID;
     private string? renderedHandoffHeading;
     private double? handoffScrollOffset;
@@ -59,26 +56,8 @@ public sealed partial class MainWindow
         header.Children.Add(handoffHeading); header.Children.Add(handoffStep);
         handoffPanel.Children.Add(header);
 
-        handoffProgress = new Grid();
+        handoffProgress = new StageProgress("准备切换", "启动客户端", "恢复会话", "完成");
         Grid.SetRow(handoffProgress, 2);
-        var labels = new[] { "准备切换", "启动客户端", "恢复会话", "完成" };
-        for (var i = 0; i < 4; i++) {
-            handoffProgress.ColumnDefinitions.Add(new ColumnDefinition());
-            var column = new Grid { Margin = new Thickness(0, 0, i == 3 ? 0 : 5, 0) };
-            column.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5) });
-            column.RowDefinitions.Add(new RowDefinition { Height = new GridLength(10) });
-            column.RowDefinitions.Add(new RowDefinition { Height = new GridLength(16) });
-            handoffBands[i] = new Border { CornerRadius = new CornerRadius(2.5) };
-            handoffBands[i].SetResourceReference(Border.BackgroundProperty, "HandoffTrack");
-            handoffDots[i] = new WindowsLoadingDots { Height = 5 };
-            handoffDots[i].SetResourceReference(WindowsLoadingDots.DotBrushProperty, "HandoffAccent");
-            column.Children.Add(handoffBands[i]); column.Children.Add(handoffDots[i]);
-            handoffLabels[i] = Text(labels[i], 10.5);
-            handoffLabels[i].HorizontalAlignment = HorizontalAlignment.Center;
-            Grid.SetRow(handoffLabels[i], 2);
-            column.Children.Add(handoffLabels[i]);
-            Grid.SetColumn(column, i); handoffProgress.Children.Add(column);
-        }
         handoffPanel.Children.Add(handoffProgress);
 
         handoffDetail = Text("", 11.8);
@@ -128,15 +107,15 @@ public sealed partial class MainWindow
         if (scrollViewer == null || Content is not Border root) return;
         if (handoffOverlay == null) CreateHandoffView(root);
         var wasLocked = handoffOverlay!.Visibility == Visibility.Visible;
-        scrollViewer.IsEnabled = state == null;
-        if (twoFactorWindow != null) twoFactorWindow.IsEnabled = state == null;
-        if (batchLoginWindow != null) batchLoginWindow.IsEnabled = state == null;
-        foreach (var owned in OwnedWindows.Cast<Window>()) owned.IsEnabled = state == null;
+        var contentEnabled = state == null && !native.IsInstalling;
+        scrollViewer.IsEnabled = contentEnabled;
+        if (twoFactorWindow != null) twoFactorWindow.IsEnabled = contentEnabled;
+        foreach (var owned in OwnedWindows.Cast<Window>()) owned.IsEnabled = contentEnabled;
         handoffOverlay.Visibility = state == null ? Visibility.Collapsed : Visibility.Visible;
         if (state == null) {
             handoffTimer!.Stop();
-            foreach (var dots in handoffDots) dots.IsActive = false;
-            handoffLayer!.Height = double.NaN;
+            handoffProgress!.Stop();
+            if (!native.IsInstalling) handoffLayer!.Height = double.NaN;
             if (handoffDetailViewer != null) {
                 handoffDetailViewer.Content = null;
                 handoffPanel!.Children.Remove(handoffDetailViewer);
@@ -171,16 +150,11 @@ public sealed partial class MainWindow
         renderedHandoffID = state.ID; renderedHandoffHeading = heading;
         handoffHeading!.Text = heading;
         handoffStep!.Text = completed ? "已完成" : $"步骤 {phase + 1} / 4";
-        AutomationProperties.SetName(handoffProgress!, completed ? "账号切换进度：切换完成"
-            : $"账号切换进度：{handoffLabels[phase].Text}，步骤 {phase + 1} / 4");
-        AutomationProperties.SetItemStatus(handoffProgress!, state.Stage);
-        for (var i = 0; i < 4; i++) {
-            handoffBands[i].SetResourceReference(Border.BackgroundProperty, i <= phase ? "HandoffAccent" : "HandoffTrack");
-            handoffBands[i].Opacity = !completed && i == phase ? 0.10 : 1;
-            handoffDots[i].IsActive = !completed && i == phase;
-            handoffLabels[i].SetResourceReference(TextBlock.ForegroundProperty, completed || i == phase ? "HandoffAccent" : "HandoffSubtle");
-            handoffLabels[i].FontWeight = i == phase ? FontWeights.Medium : FontWeights.Normal;
-        }
+        var progress = handoffProgress!;
+        AutomationProperties.SetName(progress, completed ? "账号切换进度：切换完成"
+            : $"账号切换进度：{progress.LabelAt(phase)}，步骤 {phase + 1} / 4");
+        AutomationProperties.SetItemStatus(progress, state.Stage);
+        progress.ShowStage(phase, completed);
         var lines = state.Detail.Replace("\r", "", StringComparison.Ordinal).Split('\n');
         handoffDetail!.Text = lines[0];
         handoffHint!.Text = completed ? "即将恢复切换器的全部操作。"

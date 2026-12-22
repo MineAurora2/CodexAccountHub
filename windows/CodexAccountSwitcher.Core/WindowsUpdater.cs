@@ -155,7 +155,8 @@ public static class WindowsUpdater
         HttpClient http,
         IProgress<int>? progress,
         CancellationToken ct,
-        string publicKeySpkiBase64 = PublicKeySpkiBase64)
+        string publicKeySpkiBase64 = PublicKeySpkiBase64,
+        Func<Task>? onVerifying = null)
     {
         if (!VerifySignature(
             update.Version.ToString(3),
@@ -209,6 +210,8 @@ public static class WindowsUpdater
                 await destination.FlushAsync(ct);
             }
 
+            ct.ThrowIfCancellationRequested();
+            if (onVerifying != null) await onVerifying();
             if (totalRead != update.Size)
                 throw new CryptographicException("更新下载不完整。");
 

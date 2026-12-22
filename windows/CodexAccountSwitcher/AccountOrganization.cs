@@ -159,7 +159,7 @@ public sealed partial class MainWindow
     {
         organizationDialogOpen = true;
         try { window.ShowDialog(); }
-        finally { organizationDialogOpen = false; }
+        finally { organizationDialogOpen = false; QueueUpdatePrompt(); }
     }
     private Window EditorWindow(string title, StackPanel panel) => new() { Owner = this, Title = title, Width = 390,
         SizeToContent = SizeToContent.Height, MaxHeight = SystemParameters.WorkArea.Height - 48, ResizeMode = ResizeMode.NoResize,

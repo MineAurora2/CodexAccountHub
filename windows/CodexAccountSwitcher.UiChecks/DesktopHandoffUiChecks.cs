@@ -96,7 +96,6 @@ internal static partial class Program
             Assert(dots.All(dot => !dot.IsAnimating), "Hiding the switcher must detach every rendering callback.");
             window.Show(); window.UpdateLayout();
             Assert(dots[2].IsAnimating == SystemParameters.ClientAreaAnimation, "Showing the locked switcher must resume its current animation.");
-            VerifyHandoffDarkTheme(window, output);
             client.DesktopHandoff = client.DesktopHandoff with { Phase = DesktopHandoffPhase.Finishing,
                 Stage = "正在完成账号切换", CanEndWaiting = true };
             client.RaiseChanged(); window.UpdateLayout();
@@ -149,7 +148,7 @@ internal static partial class Program
         finally { window.CloseForExit(); }
         VerifyHandoffScrollRecovery();
         VerifyManualExitUI(output);
-        Console.WriteLine("PASS: flat four-stage handoff, Windows three-dot motion, actual phase changes, hidden/finished animation cleanup, dark/narrow layouts, whole-window lock and preserved drafts.");
+        Console.WriteLine("PASS: flat four-stage handoff, Windows three-dot motion, actual phase changes, hidden/finished animation cleanup, narrow layouts, whole-window lock and preserved drafts.");
     }
 
     private static void VerifyManualExitUI(string output)
@@ -216,20 +215,4 @@ internal static partial class Program
         timer.Start(); Dispatcher.PushFrame(frame);
     }
 
-    private static void VerifyHandoffDarkTheme(MainWindow window, string output)
-    {
-        var colors = new[] { ("ListSurface", "#2D2D2D"), ("Ink", "#F5F5F5"), ("Muted", "#BEBEBE"),
-            ("HandoffAccent", "#80ABFF"), ("HandoffTrack", "#414750"), ("HandoffSubtle", "#ADB5C0"), ("HandoffButton", "#373D47") };
-        var resources = Application.Current.Resources;
-        var original = colors.ToDictionary(pair => pair.Item1, pair => resources[pair.Item1]);
-        try {
-            foreach (var (key, color) in colors) resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
-            window.UpdateLayout();
-            Assert(All<WindowsLoadingDots>(window).All(dot => ((SolidColorBrush)dot.DotBrush).Color == Color.FromRgb(128, 171, 255)),
-                "Dot brushes must update with the current dark theme without recreating controls.");
-            WaitForHandoffAnimation(900);
-            Render(window, Path.Combine(output, "desktop-handoff-waiting-dark-zh.png"));
-        }
-        finally { foreach (var pair in original) resources[pair.Key] = pair.Value; }
-    }
 }

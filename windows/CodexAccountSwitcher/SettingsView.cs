@@ -255,16 +255,13 @@ public sealed partial class MainWindow
             hintText = native.UpdateError != null
                 ? T(native.UpdateError)
                 : T("update_available").Replace("%@", available.Version.ToString(3));
-            check = Button(T("update_action"), async () => await native.InstallUpdateAsync(
-                restartHooks,
-                launchedInBackground,
-                updatesRoot));
-            check.IsEnabled = !IsBusy && !State.IsAddingAccount;
+            check = Button(T("update_action"), async () => await ShowUpdatePromptAsync(manual: true));
+            check.IsEnabled = !native.IsChecking && !IsBusy && !refreshingAccounts && !State.IsAddingAccount;
         } else {
             hintText = native.UpdateError != null ? T(native.UpdateError) : native.UpdateFrequency switch {
-                UpdateCheckFrequency.Hourly => "每小时检查一次，有新版本时显示蓝点。",
-                UpdateCheckFrequency.Daily => "每天检查一次，有新版本时显示蓝点。",
-                UpdateCheckFrequency.Weekly => "每周检查一次，有新版本时显示蓝点。",
+                UpdateCheckFrequency.Hourly => "每小时检查一次，有新版本时弹窗提醒。",
+                UpdateCheckFrequency.Daily => "每天检查一次，有新版本时弹窗提醒。",
+                UpdateCheckFrequency.Weekly => "每周检查一次，有新版本时弹窗提醒。",
                 _ => "已关闭自动检查，仍可手动检查更新。",
             };
             check = Button(T("check_for_updates"), async () => await native.CheckUpdatesAsync());

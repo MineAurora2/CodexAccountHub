@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using CodexAccountSwitcher.Core;
 using Microsoft.Win32;
 
@@ -15,11 +16,13 @@ namespace CodexAccountSwitcher;
 public sealed record UpdateRestartHooks(Func<bool> TryBegin, Action Cancel, Func<Task> Complete);
 
 public enum UpdateCheckFrequency { Hourly, Daily, Weekly, Never }
+internal enum UpdateInstallPhase { Downloading, Verifying, Restarting }
 
 public sealed class NativeSettings
 {
     private const string Key = @"Software\CodexAccountSwitcher";
     private const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string PendingUpdateVersion = "PendingUpdateVersion";
     private readonly Func<TimeSpan, HttpClient> createHttpClient;
     private readonly Func<string, bool> canWriteToDirectory;
     private readonly Func<ProcessStartInfo, Process?> startProcess;
@@ -30,6 +33,7 @@ public sealed class NativeSettings
     private readonly string runKey;
     private readonly Func<DateTimeOffset> utcNow;
     private CancellationTokenSource? downloadCancellation;
+    private bool recheckPendingUpdate;
 
     public NativeSettings()
         : this(null, null, null, null, null, WindowsUpdater.PublicKeySpkiBase64)
@@ -57,6 +61,9 @@ public sealed class NativeSettings
         this.settingsKey = settingsKey;
         this.runKey = runKey;
         this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        using var settings = Registry.CurrentUser.OpenSubKey(settingsKey);
+        recheckPendingUpdate = settings?.GetValue(PendingUpdateVersion) is string pending
+            && System.Version.TryParse(pending, out var pendingVersion) && pendingVersion > new Version(Version);
     }
 
     public string Version => typeof(NativeSettings).Assembly.GetName().Version!.ToString(3);
@@ -112,6 +119,7 @@ public sealed class NativeSettings
             _ => (TimeSpan?)null,
         };
         if (interval == null) return null;
+        if (recheckPendingUpdate) return TimeSpan.Zero;
         using var key = Registry.CurrentUser.OpenSubKey(settingsKey);
         var now = utcNow().UtcTicks;
         if (key?.GetValue("LastUpdateCheckUtc") is not long last || last <= 0 || last > now)
@@ -139,9 +147,11 @@ public sealed class NativeSettings
     }
     public AvailableWindowsUpdate? AvailableUpdate { get; private set; }
     public bool IsChecking { get; private set; }
-    public bool IsInstalling { get; private set; }
+    internal UpdateInstallPhase? InstallPhase { get; private set; }
+    public bool IsInstalling => InstallPhase != null;
     public int? DownloadPercent { get; private set; }
-    public bool CanCancelInstall => IsInstalling && downloadCancellation != null && DownloadPercent != null;
+    public bool CanCancelInstall => InstallPhase == UpdateInstallPhase.Downloading
+        && downloadCancellation is { IsCancellationRequested: false };
     public string? UpdateError { get; private set; }
     public event Action? Changed;
     internal event Action? UpdateScheduleChanged;
@@ -151,6 +161,7 @@ public sealed class NativeSettings
         if (IsChecking || IsInstalling) return;
         IsChecking = true;
         UpdateError = null;
+        recheckPendingUpdate = false;
         try
         {
             // Count failed attempts too, so an unavailable feed respects the selected interval.
@@ -161,28 +172,56 @@ public sealed class NativeSettings
             using var http = createHttpClient(TimeSpan.FromSeconds(15));
             http.DefaultRequestHeaders.UserAgent.ParseAdd("CodexAccountHub/" + Version);
             var json = await http.GetStringAsync(WindowsUpdater.FeedUrl);
-            AvailableUpdate = WindowsUpdater.ParseAndVerifyManifest(json, new Version(Version), publicKeySpkiBase64);
+            var available = WindowsUpdater.ParseAndVerifyManifest(json, new Version(Version), publicKeySpkiBase64);
+            using var settings = Registry.CurrentUser.CreateSubKey(settingsKey);
+            if (available != null) settings.SetValue(PendingUpdateVersion, available.Version.ToString(3));
+            else settings.DeleteValue(PendingUpdateVersion, false);
+            AvailableUpdate = available;
         }
         catch (CryptographicException) { UpdateError = "update_verify_failed"; }
         catch (Exception) { UpdateError = "update_check_failed"; }
         finally { IsChecking = false; Changed?.Invoke(); }
     }
 
-    public void CancelUpdate() => downloadCancellation?.Cancel();
+    public void CancelUpdate()
+    {
+        if (!CanCancelInstall) return;
+        downloadCancellation!.Cancel();
+        Changed?.Invoke();
+    }
+
+    private async Task SetInstallPhaseAsync(UpdateInstallPhase phase)
+    {
+        InstallPhase = phase;
+        DownloadPercent = null;
+        Changed?.Invoke();
+        if (Application.Current?.Dispatcher.CheckAccess() == true)
+            await Dispatcher.Yield(DispatcherPriority.Background);
+    }
 
     public async Task InstallUpdateAsync(UpdateRestartHooks restartHooks, bool relaunchInBackground, string updatesRoot)
     {
-        if (AvailableUpdate is not { } update || IsInstalling) return;
-        var currentExe = currentProcessPath();
-        if (string.IsNullOrEmpty(currentExe) || !canWriteToDirectory(currentExe))
+        if (AvailableUpdate is not { } update || IsChecking || IsInstalling) return;
+        string? currentExe;
+        try
         {
-            UpdateError = "update_readonly_fallback";
-            OpenUpdate();
+            currentExe = currentProcessPath();
+            if (string.IsNullOrEmpty(currentExe) || !canWriteToDirectory(currentExe))
+            {
+                UpdateError = "update_readonly_fallback";
+                OpenUpdate();
+                Changed?.Invoke();
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            UpdateError = ex.Message;
             Changed?.Invoke();
             return;
         }
 
-        IsInstalling = true;
+        InstallPhase = UpdateInstallPhase.Downloading;
         DownloadPercent = 0;
         UpdateError = null;
         var cts = new CancellationTokenSource();
@@ -198,25 +237,27 @@ public sealed class NativeSettings
             http.DefaultRequestHeaders.UserAgent.ParseAdd("CodexAccountHub/" + Version);
             var progress = new Progress<int>(percent =>
             {
-                if (DownloadPercent != percent)
+                if (InstallPhase == UpdateInstallPhase.Downloading && downloadCancellation == cts
+                    && DownloadPercent != percent)
                 {
                     DownloadPercent = percent;
                     Changed?.Invoke();
                 }
             });
             staged = await WindowsUpdater.DownloadAndVerifyAsync(
-                update, updatesRoot, http, progress, cts.Token, publicKeySpkiBase64);
-            DownloadPercent = null;
+                update, updatesRoot, http, progress, cts.Token, publicKeySpkiBase64,
+                () => SetInstallPhaseAsync(UpdateInstallPhase.Verifying));
             downloadCancellation = null;
-            Changed?.Invoke();
 
             if (!restartHooks.TryBegin())
             {
                 WindowsUpdater.TryDeleteOwnedDirectory(updatesRoot, staged.StagingDirectory);
                 staged = null;
+                UpdateError = "切换器正在执行其他操作，请稍后重试更新。";
                 return;
             }
             restartReserved = true;
+            await SetInstallPhaseAsync(UpdateInstallPhase.Restarting);
 
             var start = new ProcessStartInfo(staged.ExecutablePath)
             {
@@ -266,7 +307,7 @@ public sealed class NativeSettings
         }
         finally
         {
-            IsInstalling = false;
+            InstallPhase = null;
             DownloadPercent = null;
             downloadCancellation = null;
             cts.Dispose();

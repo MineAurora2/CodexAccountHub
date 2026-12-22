@@ -1,0 +1,73 @@
+Use case: ui-mockup.
+Create one exceptionally refined vertical product introduction poster for "Codex账号切换器", portrait 2:5 aspect ratio, target 1536 x 3840. The user explicitly requests "基于软件真实界面的微渲染，苹果风格扁平化海报". This means FAITHFUL subtle UI re-rendering of the supplied REAL APP INTERFACES, not raw screenshot pasting and not a redesigned conceptual dashboard.
+
+INPUT REFERENCE ROLES (all three are real software interface references, not collage pieces):
+Image 1 hero-source.png: authoritative actual accounts/home page UI geometry, actual button labels, two account rows, avatars, plan chips, blue selected row, TWO quota bars per account, subscription dates, reset counts and tag chips.
+Image 2 automation-source.png: authoritative settings page navigation and actual automation control labels and order. It contains BOTH automatic switching AND session recovery.
+Image 3 logs-source.png: authoritative logs settings page, toolbar and TWO-LINE per-entry chronological log layout. Do not convert the actual logs into a spreadsheet or invented dashboard.
+
+CRITICAL "MICRO-RENDERING" REQUIREMENT:
+Carefully redraw the real interfaces into crisp, slightly refined flat software illustrations. Keep their recognizable layout, hierarchy, row organization, control order, Chinese labels and data. Make only SMALL visual refinements: cleaner anti-aliased typography, slightly finer borders, consistent small corner radii, minor spacing adjustments, less heavy system widget chrome. The result must look like the SAME Windows software with an understated polished rendering, not an invented application. Do NOT just paste or embed bitmap screenshots. Do NOT invent chat cards, timeline workflows inside the UI, analytics, new icons with extra functions, status badges absent from the app, decorative strategy chips, or tabs that don't exist. Do not turn the Windows app into a macOS app: NO traffic-light window buttons, NO Apple logo. Apple-inspired treatment applies to the POSTER'S editorial visual language and the subtle finish, not a platform change.
+
+POSTER ART DIRECTION:
+Apple product-page inspired restrained FLAT editorial design. Predominantly white (#ffffff) and very light neutral gray (#f5f5f7), near-black headlines (#1d1d1f), subdued gray supporting text, sparing blue (#0071e3). Large confident Chinese sans-serif headlines, optical alignment, substantial whitespace. Thin neutral hairlines, flat surfaces, no thick blue outlines. No strong gradients, no glow, no glass, no 3D extrusion, no floating perspective windows, no glossy effects. Extremely subtle shadow ONLY if needed to separate a white UI panel from its light-gray zone. Clear section rhythm with FOUR vertically stacked modules on a single flowing canvas, unboxed editorial headings and tasteful pale-gray UI stage areas. No big blue numbered stickers, no blue heading pills, no ornamental ribbons. Avoid the generic crowded blue SaaS infographic appearance. The software renderings are primary; keep copy concise.
+
+HEADER (centered, ample breathing room):
+"Codex账号切换器"
+"多账号管理，从容继续。"
+small line "Windows 10 / 11 x64"
+
+FOUR MODULES in this order:
+
+1. Kicker "双周期额度与订阅"
+Large headline "额度状态，一目了然。"
+Brief supporting line "5 小时与每周额度，套餐与订阅日期，一处掌握。"
+Below: faithfully micro-render the actual Image 1 home page, preserving the real arrangement:
+top-left heading "账号"; top-right "管理账号", search icon, compact-list icon, "2FA", settings gear;
+next row two outlined buttons "正常启动 Codex" and "通过代理启动 Codex";
+one two-row account list with first row pale blue and second row white; avatar squares to the LEFT of account details, plan chip "plus" before "personal@example.test", "pro" before "studio@example.test".
+First account bars labeled "5 小时" and "7 天", 32% and 83%, right-aligned reset times; "有效至 2027-01-17"; "重置次数: 2"; chips "分组: 工作账号" and "满血".
+Second account same layout with 76%, 64%, "重置次数: 0", same subscription date and tags. Keep progress fills consistent with percentages.
+Use original interface geometry and values. NO invented "当前账号" or green "订阅有效" badges. All emails are example.test. Keep image 1 very recognizable.
+
+2. Kicker "低额度自动切换账号"
+Large headline "低额度，自动选下一个。"
+Brief supporting line "三种策略，独立周期与阈值。默认关闭，按需开启。"
+Below: faithfully micro-render the upper relevant portion of Image 2.
+Show actual settings tabs "通用" "网络代理" "自动化" "更新" "日志", selected "自动化" with a thin blue underline; white settings panel titled "自动化".
+Rows in EXACT order:
+"低额度自动切换账号" with an ordinary real-style toggle (gray OFF state is fine)
+"自动切换判断额度" dropdown "5 小时"
+"自动切换策略" dropdown "额度优先"
+"自动切换阈值" dropdown "5%"
+A small gray actual settings hint beginning "客户端运行时每分钟检测，剩余 ≤阈值时切换，候选须 >阈值。"
+Labels left and select boxes right, as in Image 2. Preserve the field text exactly; do not shorten to invented labels. Do not add decorative strategy buttons.
+Can omit the bottom of this settings panel outside the shown crop.
+
+3. Kicker "切换后恢复客户端会话"
+Large headline "切换账号，在原会话继续。"
+Brief supporting line "仅继续切换前正在运行的会话。默认关闭，按需开启。"
+Below: faithful micro-render of Image 2's LOWER actual settings area at a larger scale, a simple white flat panel with the actual divider, actual label "切换账号后自动继续客户端会话" aligned left and a normal toggle aligned right (gray OFF state).
+Preserve the actual explanatory paragraph, typeset neatly in gray:
+"默认关闭。切换前记录正在运行的客户端会话，切换成功并启动客户端后在原会话中继续。已完成、手动停止和历史会话会跳过，恢复结果记录在日志页。"
+This section should feel compact and calm; no invented chat interface, no task cards, no giant workflow arrows. The real software's switch row and explanation are the actual feature UI.
+
+4. Kicker "消息与日志集中查看"
+Large headline "每次切换，都有记录。"
+Brief supporting line "时间、来源与结果，集中查看。"
+Below: faithful micro-render of Image 3's real log page. Preserve settings tab row with "日志" selected. White panel titled "日志", followed by actual outlined buttons "刷新日志" and "打开日志文件夹".
+A small muted hint, followed by 3 actual TWO-LINE entry rows with fine horizontal dividers:
+line 1 gray "ℹ 2026-12-18 10:00:25 · 会话恢复"
+line 2 near-black "账号已切换。客户端会话：已继续 1 个，未确认 0 个。"
+next line 1 gray "ℹ 2026-12-18 10:00:20 · 会话恢复"
+line 2 near-black "已记录 1 个待继续的客户端会话。"
+next line 1 gray "ℹ 2026-12-18 10:00:15 · 自动切换"
+line 2 near-black "已自动切换到 studio@example.test。"
+Keep the original stacked log-entry layout, not a table or graphical timeline.
+
+FOOTER small understated text:
+"基于真实界面微渲染 · 演示数据"
+"会话继续无法恢复已终止的进程"
+
+QUALITY / INVARIANTS:
+Large clean readable Chinese, exact headlines and actual UI labels. Avoid overstuffing tiny text. Full header, all four modules and footer visible with adequate padding, no clipping. Keep 2:5 tall portrait rather than square. Restrained flat typography-led style, WHITE first, blue accents second. No watermark, no logos or unsupported capabilities. All illustrative data remains fictional. Faithfulness to supplied actual app structure is more important than decorative polish.
