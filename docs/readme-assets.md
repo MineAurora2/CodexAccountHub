@@ -2,20 +2,20 @@
 
 ## 当前 README 海报
 
-README 顶部使用带项目 Logo 的首页横幅。「切换演示」用两张示意账号卡片和箭头串起额度查看、切换账号和接续原会话。两张图采用统一的 Fluent 蓝白风格，演示图以概念插画呈现。
+README 顶部使用带项目 Logo 的首页横幅。「界面预览」展示切换器的原生 Windows 窗口，包括账号管理、启动按钮、双周期额度和订阅状态。
 
 | 海报 | 内容 | 生成提示词 |
 | --- | --- | --- |
 | [首页主图](../assets/readme/hero-fluent.webp) | 项目 Logo 和产品定位 | [提示词](../assets/readme/hero-fluent.prompt.txt) |
-| [切换演示](../assets/readme/switcher-fluent.webp) | 查看额度、切换账号、接续原会话 | [提示词](../assets/readme/switcher-fluent.prompt.txt) |
+| [界面截图](../assets/readme/switcher-screenshot.webp) | 四个 `example.test` 演示账号和虚构的额度、日期 | 隔离的 WPF 演示窗口 |
 
-两张图由内置图像生成工具制作，以 WebP 存放。切换演示图以主图为配色和构图参考。README 用 `width="100%"` 随内容栏等比缩放，点击图片可查看完整尺寸。
+两张图以 WebP 存放。主图随内容栏等比缩放。窗口截图以 612 像素为上限，在窄屏随内容栏缩小。两张图都可点击查看原图。
 
 重新制作时核对中文、默认开关状态与功能边界，尤其是自动切换、自动继续会话与自动 reset 均默认关闭。会话恢复支持运行中或因额度耗尽暂停的客户端会话，无法接回已终止的进程。
 
 ## 旧版 WPF 截图素材
 
-下述脚本生成原有六张 WPF 截图海报，供界面参考。README 使用上面的两张 Fluent 宣传图。
+下述脚本生成原有六张 WPF 截图海报，供界面参考。README 使用上面的横幅和窗口截图。
 
 需要 Windows、.NET 10 SDK、Python 和 Pillow。在仓库根目录执行：
 
