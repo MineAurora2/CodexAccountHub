@@ -1,9 +1,7 @@
 # Codex账号切换器 · Windows
 
-<a name="features"></a>
-
 <p align="center">
-  <a href="assets/readme/overview-fluent.webp"><img src="assets/readme/overview-fluent.webp" alt="Codex账号切换器功能总览：多账号管理、额度与订阅、低额度自动切换、原会话继续、离线 2FA 与代理、自动 reset 与日志" width="100%"></a>
+  <a href="assets/readme/hero-fluent.webp"><img src="assets/readme/hero-fluent.webp" alt="Codex账号切换器：多账号，轻松管理。切换之后，继续专注。" width="100%"></a>
 </p>
 
 **管理多个 Codex 账号，低额度自动切换，切换后在原客户端会话中继续。**
@@ -12,7 +10,15 @@
 
 **[下载最新 Windows 便携版](https://github.com/MineAurora2/CodexAccountHub/releases/latest/download/CodexAccountHub-windows-x64.exe)** · [发布记录](https://github.com/MineAurora2/CodexAccountHub/releases) · [SHA-256 校验文件](https://github.com/MineAurora2/CodexAccountHub/releases/latest/download/CodexAccountHub-windows-x64.exe.sha256)
 
-[相较上游](#upstream-comparison) · [快速开始](#quick-start) · [功能总览](#features) · [使用说明](#usage) · [数据与隐私](#privacy) · [开发与文档](#development)
+[切换演示](#features) · [相较上游](#upstream-comparison) · [快速开始](#quick-start) · [使用说明](#usage) · [数据与隐私](#privacy) · [开发与文档](#development)
+
+<a name="features"></a>
+
+## 切换演示
+
+<p align="center">
+  <a href="assets/readme/switcher-fluent.webp"><img src="assets/readme/switcher-fluent.webp" alt="账号切换示意：查看额度，从低额度账号切换到可用账号，然后接续原会话" width="100%"></a>
+</p>
 
 <a name="upstream-comparison"></a>
 

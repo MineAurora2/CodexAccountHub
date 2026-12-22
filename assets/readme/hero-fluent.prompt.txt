@@ -1,0 +1,12 @@
+Use case: ads-marketing.
+Create a stunning elegant Microsoft Fluent UI inspired HERO BANNER for GitHub README of "Codex账号切换器", a Windows desktop multi-account management app. NEW original product campaign composition, not a screenshot. Landscape 16:9, target 1600 x 900 pixels. Designed to display at GitHub 800px wide.
+Input image is the EXISTING PROJECT LOGO, authoritative identity reference. Preserve its recognizable black interwoven loop with two user silhouettes, proportions and details. Display this real logo once as a large crisp flat black mark inside a softly rounded white square tile on right side. DO NOT replace with a generic cloud, Microsoft logo, OpenAI-only knot or invented app icon.
+ART DIRECTION: premium Microsoft Fluent UI flat editorial campaign. Cool white #F7F9FC background, restrained Microsoft blue #0078D4, pale blue #EAF3FC surfaces, charcoal #202124 and slate text. Crisp whitespace, generous 80px margins, subtle fine border, flat vector-like outline symbols, modest 8-12px radii, absolutely no 3D/plastic/glass/perspective/photorealism. Can include extremely subtle pale blue geometric arcs behind logo for gentle balance. Clean polished product announcement, not a dense infographic. The logo tile is flat and subtle, not a floating 3D sculpture.
+LAYOUT: left two thirds typography and concise product story; right one third large actual logo with fine pale blue account or switching motifs around it. Keep logo shape faithful and distinct, avoid overlapping text.
+Exact main headline large Chinese 80px: "Codex账号切换器"
+Below headline prominent two lines: "多账号，轻松管理。" and "切换之后，继续专注。"
+Small quiet eyebrow "WINDOWS · ACCOUNT HUB"
+Support line "额度查看 · 自动切换 · 原会话继续"
+Bottom three understated short feature labels with small Fluent outline icons: "账号集中管理" "低额度自动切换" "会话接续与日志".
+Small footer "Windows 10 / 11 x64 · 便携运行" and subdued "自动切换与会话继续默认关闭，按需开启".
+All Chinese exact and highly legible at half resolution. Header main title should not collide with logo. No buttons pretending clickable download, no version numbers, no unsupported claims, no testimonials, no slogans about security, no fake software window. Full banner visible with logo included.
