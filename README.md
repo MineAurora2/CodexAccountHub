@@ -1,12 +1,18 @@
 # Codex账号切换器 · Windows
 
+<a name="features"></a>
+
+<p align="center">
+  <a href="assets/readme/overview-fluent.webp"><img src="assets/readme/overview-fluent.webp" alt="Codex账号切换器功能总览：多账号管理、额度与订阅、低额度自动切换、原会话继续、离线 2FA 与代理、自动 reset 与日志" width="100%"></a>
+</p>
+
 **管理多个 Codex 账号，低额度自动切换，切换后在原客户端会话中继续。**
 
 基于 [liuzhao1225/codex-account-switcher](https://github.com/liuzhao1225/codex-account-switcher) 开发的 Windows 分支。支持 Windows 10/11 x64，使用原生 WPF 窗口和系统托盘；便携 EXE 自带 .NET、Swift 后台及 Playwright 驱动。
 
 **[下载最新 Windows 便携版](https://github.com/MineAurora2/CodexAccountHub/releases/latest/download/CodexAccountHub-windows-x64.exe)** · [发布记录](https://github.com/MineAurora2/CodexAccountHub/releases) · [SHA-256 校验文件](https://github.com/MineAurora2/CodexAccountHub/releases/latest/download/CodexAccountHub-windows-x64.exe.sha256)
 
-[相较上游](#upstream-comparison) · [快速开始](#quick-start) · [功能海报](#features) · [使用说明](#usage) · [数据与隐私](#privacy) · [开发与文档](#development)
+[相较上游](#upstream-comparison) · [快速开始](#quick-start) · [功能总览](#features) · [使用说明](#usage) · [数据与隐私](#privacy) · [开发与文档](#development)
 
 <a name="upstream-comparison"></a>
 
@@ -43,24 +49,6 @@
 > 切换会结束 Codex 客户端及其子进程，正在执行的命令和未保存状态可能丢失。会话恢复会利用已保存上下文和磁盘文件继续工作，无法接回已经终止的进程。核验或提交失败时，软件会尝试恢复原凭据。
 
 默认启用 HTTP 代理 `http://127.0.0.1:7890`。没有使用该代理时，先到「设置 → 网络代理」修改或关闭，并保存重启。批量自动登录需要本机安装 Edge 或 Chrome。
-
-<a name="features"></a>
-
-## 功能海报
-
-海报基于真实界面微渲染，使用演示数据。
-
-### 登录与账号管理
-
-![登录与账号管理：浏览器登录、批量自动登录、搜索分类、双周期额度与订阅](assets/readme/promo-v5-01-login-accounts.png)
-
-### 2FA 与代理启动
-
-![2FA 与代理启动：离线验证码、正常与代理启动 Codex、HTTP 代理配置与检测](assets/readme/promo-v5-02-2fa-proxy.png)
-
-### 自动化与记录
-
-![自动化与记录：低额度自动切换、原会话继续、到期前使用 reset、集中日志](assets/readme/promo-v5-03-automation-logs.png)
 
 <a name="usage"></a>
 

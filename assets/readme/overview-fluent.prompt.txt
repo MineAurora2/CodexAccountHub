@@ -1,0 +1,31 @@
+Use case: ads-marketing.
+Create ONE concise, polished summary promotional poster for the Windows desktop software "Codex账号切换器". This single graphic replaces an entire previous multi-poster series and the old hero, so include both real project logo and concise feature summary.
+Reference image 1 is the actual PROJECT LOGO. Preserve its recognizable black interwoven loops plus two user silhouettes faithfully. Place a modest crisp black logo near the main title, no invented replacement. No other input references.
+Canvas 1600 x 1600 square, high resolution, optimized for GitHub README 800px display. Large crisp EXACT Chinese, good hierarchy, generous white space. Top area: logo, main product title, short tagline. Body: SIX balanced editorial feature groups in TWO columns and THREE rows, each with a tasteful moderately sized blue flat conceptual illustration, bold heading, one concise supporting line. Not six heavy cards; group with spacing and optional very subtle fine rules. Title 76px, heading 42px, supporting line 30-34px. Avoid dense microcopy. All text and six groups fully visible without cropping.
+STYLE: elegant Microsoft Fluent inspired FLAT marketing illustration. Cool white #F7F9FC, Microsoft blue #0078D4, pale blue #EAF3FC, charcoal #202124, slate #606B7A. Simple beautiful blue vector-like concept illustrations, gentle pale blue abstract geometric curves in background only. No 3D, no glass, no heavy shadows, no dashboards.
+STRICT USER REQUIREMENTS:
+- NO SOFTWARE INTERFACE anywhere. No screenshot, no redrawn UI, no mock app windows, no toolbars, buttons, input fields, toggles, dropdowns, actual account cards/lists, progress bars, actual OTP code panel, actual log table or any screen containing software.
+- ABSOLUTELY NO FOOTER TEXT, no text at bottom left or bottom edge, no page numbers/index, no "功能概念图", no "概念图", no "演示数据", no "Windows", no "Windows 10 / 11", no platform labels, no copyright or watermark. Leave bottom margin clean. No additional text beyond exact approved content below.
+APPROVED EXACT COPY:
+Main title "Codex账号切换器"
+Tagline "多账号，轻松管理。切换之后，继续专注。"
+Six feature groups (read left to right, then next row):
+1 Heading "多账号管理"
+Supporting line "浏览器登录 · 批量导入 · 搜索分类"
+Concept illustration: two simple user silhouettes and a small folder/tag motif.
+2 Heading "额度与订阅"
+Supporting line "双周期额度 · 套餐状态 · 到期信息"
+Concept illustration: calendar leaf and elegant circular arrows, not actual usage visualization.
+3 Heading "低额度自动切换"
+Supporting line "三种切换策略，按需开启"
+Concept illustration: two abstract user silhouettes joined by switching arrows.
+4 Heading "原会话继续"
+Supporting line "接续运行中或额度暂停的会话"
+Concept illustration: abstract document and a continuous blue path with play arrow, no chat UI.
+5 Heading "离线 2FA 与代理"
+Supporting line "验证码生成 · 代理配置与启动"
+Concept illustration: key, small clock and connected nodes, no actual code or address fields.
+6 Heading "自动 reset 与日志"
+Supporting line "到期前检查，操作集中记录"
+Concept illustration: small clock and abstract document with blank strokes and check motif, no real log messages.
+This is an elegant, concise product introduction, not a tutorial or a pasted collage. The entire image must contain only the title, tagline and twelve specified feature texts. Nothing at the bottom margin. Retain actual project logo accurately.
