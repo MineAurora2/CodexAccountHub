@@ -23,7 +23,7 @@ internal static class BatchLoginUiChecks
         try {
             var input = Find<TextBox>(window).Single();
             var retries = Find<ComboBox>(window).Single();
-            Require((int)retries.SelectedItem == 3, "Batch login must default to three extra retries.");
+            Require((int)retries.SelectedItem == 3, "Batch login must default to three total attempts.");
             input.Text = string.Join("\r\n", Enumerable.Range(1, 3).Select(i => $"batch{i}@example.test----fixture-password----GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
                 + (i == 1 ? "" : "----https://mail.example.test/get" + (i == 3 ? "----ignored-code" : ""))));
             Click(window, "解析预览");
@@ -47,7 +47,7 @@ internal static class BatchLoginUiChecks
     private static void RetryChecks(IAccountClient accounts)
     {
         foreach (var (retries, failures, code, expectedCalls) in new[] {
-            (3, 3, "oauthFailed", 4), (1, 9, "timeout", 2), (0, 9, "oauthFailed", 1),
+            (3, 2, "oauthFailed", 3), (3, 9, "oauthFailed", 3), (1, 9, "timeout", 1), (0, 9, "oauthFailed", 1),
             (3, 9, "invalidCredentials", 1), (3, 9, "identityMismatch", 1), (3, 9, "invalidTotp", 1)
         }) {
             var fixture = new RetryFixture(failures, code);
@@ -61,6 +61,7 @@ internal static class BatchLoginUiChecks
                 Require(fixture.Calls == expectedCalls, "Configured retries must bound attempts; permanent failures must not retry.");
                 var result = Find<ListBox>(window).Single().Items.Cast<string>().Single();
                 Require(result.Contains(failures < expectedCalls ? "登录成功" : LoginFailure.MessageFor(code)), "Final row must reflect success or the last failure.");
+                if (failures >= expectedCalls) Require(result.Contains($"已尝试 {expectedCalls} 次"), "Failure results must report total attempts.");
                 Require(Find<ComboBox>(window).Single().IsEnabled, "Retry settings must unlock after completion.");
             } finally { window.Close(); }
         }

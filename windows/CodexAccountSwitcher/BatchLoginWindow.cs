@@ -47,7 +47,7 @@ internal sealed class BatchLoginWindow : Window
         retrySettings.Children.Add(new TextBlock { Text = "自动重试次数", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         AutomationProperties.SetName(retries, "自动重试次数");
         retrySettings.Children.Add(retries);
-        retrySettings.Children.Add(new TextBlock { Text = "首次失败后额外重试，0 为不重试", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
+        retrySettings.Children.Add(new TextBlock { Text = "含首次登录，选 3 最多尝试 3 次；0 为不重试", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
         top.Children.Add(retrySettings);
         var buttons = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         foreach (var button in new[] { parse, start, resume, skip, cancel }) { button.Padding = new Thickness(8, 6, 8, 6); button.Margin = new Thickness(0, 0, 8, 6); buttons.Children.Add(button); }
@@ -85,7 +85,7 @@ internal sealed class BatchLoginWindow : Window
         var ct = batch.Token;
         var acquired = false;
         var stopped = false;
-        var maxRetries = (int)retries.SelectedItem;
+        var maxAttempts = Math.Max(1, (int)retries.SelectedItem);
         busyChanged(true);
         input.IsEnabled = parse.IsEnabled = start.IsEnabled = retries.IsEnabled = false;
         cancel.IsEnabled = resume.IsEnabled = true;
@@ -110,12 +110,12 @@ internal sealed class BatchLoginWindow : Window
                     while (true) {
                         accountCancellation.Token.ThrowIfCancellationRequested();
                         attempts++;
-                        Update($"正在启动登录（第 {attempts}/{maxRetries + 1} 次尝试）");
+                        Update($"正在启动登录（第 {attempts}/{maxAttempts} 次尝试）");
                         try {
                             result = await automation.AddAutomatedAsync(credential, Update, accountCancellation.Token);
                             break;
-                        } catch (LoginFailure ex) when (IsRetryable(ex.Code) && attempts <= maxRetries) {
-                            Update($"{ex.Message}；2 秒后自动重试（第 {attempts}/{maxRetries} 次重试）");
+                        } catch (LoginFailure ex) when (IsRetryable(ex.Code) && attempts < maxAttempts) {
+                            Update($"{ex.Message}；2 秒后自动重试（下一次为第 {attempts + 1}/{maxAttempts} 次尝试）");
                             await Task.Delay(TimeSpan.FromSeconds(2), accountCancellation.Token);
                         }
                     }
@@ -129,7 +129,7 @@ internal sealed class BatchLoginWindow : Window
                     }
                 } catch (OperationCanceledException) { Update(skipped && !ct.IsCancellationRequested ? "已跳过" : "已取消"); }
                 catch (LoginFailure ex) {
-                    Update(ex.Message + (attempts > 1 ? $"（已自动重试 {attempts - 1} 次）" : ""));
+                    Update(ex.Message + $"（已尝试 {attempts} 次）");
                     if (ex.Code == "cleanup") { stopped = true; break; }
                     if (ex.Code is "network" or "rateLimited" or "browserMissing" or "browserStart") {
                         skip.IsEnabled = false;

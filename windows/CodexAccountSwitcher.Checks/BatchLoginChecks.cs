@@ -121,10 +121,13 @@ internal static class BatchLoginChecks
         using (var ct = new CancellationTokenSource(TimeSpan.FromSeconds(15))) {
             await page.SetContentAsync("""
                 <body><main></main><script>
-                window.values=[]; window.dwells=[]; window.finished=false;
+                window.values=[]; window.dwells=[]; window.finished=false; window.insertions=[]; window.pastes=0; window.keys=0;
+                document.addEventListener('paste',()=>window.pastes++);
+                document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')window.keys++;});
+                document.addEventListener('input',e=>{if(e.inputType==='insertText')window.insertions.push({value:e.target.value,at:performance.now(),trusted:e.isTrusted});});
                 function show(stage) {
                   const shownAt = performance.now();
-                  let content = stage===0 ? '<input type=email>' : stage===1 ? '<input type=password>' : stage===2 ? 'Authenticator app <input autocomplete=one-time-code>' : 'Authorize access your Codex account';
+                  let content = stage===0 ? '<input type=email value=old@example.test>' : stage===1 ? '<input type=password value=old-password>' : stage===2 ? 'Authenticator app <input autocomplete=one-time-code>' : 'Authorize access your Codex account';
                   document.querySelector('main').innerHTML = '<form>'+content+'<button>Continue</button></form>';
                   document.querySelector('form').onsubmit = e => { e.preventDefault(); dwells.push(performance.now()-shownAt); let input=document.querySelector('input'); if(input) values.push(input.value); if(stage<3)show(stage+1);else {finished=true;document.querySelector('main').innerHTML='Done';} };
                 } show(0);
@@ -135,6 +138,22 @@ internal static class BatchLoginChecks
             var values = await page.EvaluateAsync<string[]>("window.values");
             TotpGenerator.TryGenerate(Secret, DateTimeOffset.FromUnixTimeSeconds(60), out var expected);
             Require(values.SequenceEqual(new[] { credential.Email, credential.Password, expected.Code }), "Browser must enter email, literal password and authenticator code in sequence, then consent.");
+            var insertions = await page.EvaluateAsync<JsonElement>("window.insertions");
+            var inserted = insertions.EnumerateArray().ToArray();
+            var expectedInputs = new[] { credential.Email, credential.Password, expected.Code };
+            var offset = 0;
+            foreach (var expectedInput in expectedInputs) {
+                for (var index = 0; index < expectedInput.Length; index++) {
+                    var insertion = inserted[offset + index];
+                    Require(insertion.GetProperty("value").GetString() == expectedInput[..(index + 1)] && insertion.GetProperty("trusted").GetBoolean(),
+                        "Each login field must receive trusted character-by-character input after clearing its old value.");
+                    if (index > 0) Require(insertion.GetProperty("at").GetDouble() - inserted[offset + index - 1].GetProperty("at").GetDouble() >= 30,
+                        "Consecutive characters must have an observable typing delay.");
+                }
+                offset += expectedInput.Length;
+            }
+            Require(inserted.Length == offset && await page.EvaluateAsync<int>("window.pastes") == 0 && await page.EvaluateAsync<int>("window.keys") >= offset,
+                "Login inputs must use keyboard events without paste or a single bulk input event.");
             var dwells = await page.EvaluateAsync<double[]>("window.dwells");
             Require(dwells.Length == 4 && dwells.All(ms => ms >= 500), "Every email/password/TOTP/consent page must pause for at least half a second before submission.");
             Console.WriteLine("Page dwell times (email/password/TOTP/consent, ms): " + string.Join(", ", dwells.Select(ms => Math.Round(ms))));
@@ -145,6 +164,18 @@ internal static class BatchLoginChecks
             try { await AutomatedLoginBrowser.DriveFixtureAsync(page, credential, _ => { }, ct.Token); throw new Exception("Cancellation must interrupt page pacing."); }
             catch (OperationCanceledException) { }
             Require(await page.Locator("input").InputValueAsync() == "", "Cancelling during the page pause must stop before filling a password.");
+        }
+        using (var ct = new CancellationTokenSource(TimeSpan.FromSeconds(8))) {
+            await page.SetContentAsync("<body><form><input type=password><button>Continue</button></form><script>window.submitted=false;document.querySelector('form').onsubmit=e=>{e.preventDefault();window.submitted=true;};</script></body>");
+            var drive = AutomatedLoginBrowser.DriveFixtureAsync(page, credential, _ => { }, ct.Token);
+            await page.WaitForFunctionAsync("document.querySelector('input').value.length > 0", null, new() { Timeout = 4_000 });
+            ct.Cancel();
+            try { await drive; throw new Exception("Cancellation during typing must interrupt the login."); }
+            catch (OperationCanceledException) { }
+            var partial = await page.Locator("input").InputValueAsync();
+            await Task.Delay(200);
+            Require(partial.Length > 0 && partial.Length < credential.Password.Length && await page.Locator("input").InputValueAsync() == partial
+                && !await page.EvaluateAsync<bool>("window.submitted"), "Cancellation must stop subsequent keystrokes and prevent form submission.");
         }
         foreach (var (text, code) in new[] { ("Your account has been deactivated", "accountDisabled"), ("<div role=alert>Incorrect password</div>", "invalidCredentials"), ("Too many requests", "rateLimited") }) {
             await page.SetContentAsync("<body>" + text + "</body>");
@@ -182,7 +213,7 @@ internal static class BatchLoginChecks
         using (var ct = new CancellationTokenSource(TimeSpan.FromSeconds(6))) {
             await page.SetContentAsync("""
                 <body>Authenticator app <form><input name=otp></form>
-                <script>document.querySelector('input').oninput=()=>{window.autoSubmitted=true;document.body.textContent='Login successful';};</script></body>
+                <script>document.querySelector('input').oninput=e=>{if(e.target.value.length===6){window.autoSubmitted=true;document.body.textContent='Login successful';}};</script></body>
                 """);
             var drive = AutomatedLoginBrowser.DriveFixtureAsync(page, credential, _ => { }, ct.Token, () => DateTimeOffset.FromUnixTimeSeconds(60));
             try {
@@ -194,7 +225,7 @@ internal static class BatchLoginChecks
                 page.SetDefaultTimeout(8_000);
             }
         }
-        Console.WriteLine("PASS: real Edge with local fixtures: paced email/password/TOTP/consent, cancellation during pacing, auto-submitted TOTP recovery, manual email challenge recovery, explicit failures and bounded TOTP retry.");
+        Console.WriteLine("PASS: real Edge with local fixtures: keyboard input for email/password/TOTP, per-character pacing, cancellation during typing, auto-submitted TOTP recovery, manual email challenge recovery, explicit failures and bounded TOTP retry.");
     }
 
     private static async Task GuestBrowserAsync(IPlaywright playwright)

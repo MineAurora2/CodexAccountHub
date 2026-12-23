@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
@@ -187,10 +188,11 @@ public sealed class AutomatedLoginBrowser(string dataPath, NetworkProxy proxy) :
                         if (code.RemainingSeconds < 5) { Stage("等待新的 2FA 验证码"); await Task.Delay(500, ct); continue; }
                         if (otpAttempts >= 2) { Stage("需要人工验证，请在浏览器完成后继续"); await Task.Delay(750, ct); continue; }
                         otpStep = now.ToUnixTimeSeconds() / 30; otpAttempts++;
-                        Stage("正在填写 2FA 验证码"); await otp.FillAsync(code.Code).WaitAsync(ct);
+                        Stage("正在键入 2FA 验证码");
+                        if (!await TypeLikeUserAsync(page, otp, code.Code, allowFixture, ct)) continue;
                     } else {
-                        Stage(stage == "email" ? "正在填写邮箱" : "正在填写密码");
-                        await field.FillAsync(stage == "email" ? credential.Email : credential.Password).WaitAsync(ct);
+                        Stage(stage == "email" ? "正在键入邮箱" : "正在键入密码");
+                        if (!await TypeLikeUserAsync(page, field, stage == "email" ? credential.Email : credential.Password, allowFixture, ct)) continue;
                     }
                     submitted.Add(key);
                     await SubmitAsync(page, field, ct);
@@ -211,6 +213,22 @@ public sealed class AutomatedLoginBrowser(string dataPath, NetworkProxy proxy) :
             await Task.Delay(500, ct);
         }
         } finally { page.Response -= ObserveResponse; }
+    }
+
+    private static async Task<bool> TypeLikeUserAsync(IPage page, ILocator field, string value, bool allowFixture, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await field.ClickAsync().WaitAsync(ct);
+        await field.PressAsync("ControlOrMeta+A").WaitAsync(ct);
+        await field.PressAsync("Backspace").WaitAsync(ct);
+        foreach (var character in value.EnumerateRunes()) {
+            ct.ThrowIfCancellationRequested();
+            if (!allowFixture && !IsCredentialOrigin(page.Url)) return false;
+            // Send one character at a time so cancellation stops subsequent keystrokes.
+            await field.PressSequentiallyAsync(character.ToString()).WaitAsync(ct);
+            await Task.Delay(Random.Shared.Next(45, 96), ct);
+        }
+        return true;
     }
 
     private static async Task SubmitAsync(IPage page, ILocator? field, CancellationToken ct)
