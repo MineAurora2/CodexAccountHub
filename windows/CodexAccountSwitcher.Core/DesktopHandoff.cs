@@ -15,6 +15,7 @@ public sealed partial class CoreClient
     private CancellationTokenSource? handoffWait;
     private bool manualHandoff;
     private bool handoffFinished;
+    internal TimeSpan LoadedInterfaceWaitTimeout { get; init; } = TimeSpan.FromSeconds(90);
     public DesktopHandoffState? DesktopHandoff => Volatile.Read(ref desktopHandoff);
 
     private void BeginHandoff(bool manual = false)
@@ -121,10 +122,21 @@ public sealed partial class CoreClient
                 await sessionRecovery.ResumeAsync(wait.Token, waitUntilConfirmed: true,
                     progress: detail => UpdateHandoff(id, "正在恢复客户端会话", detail, true));
                 UpdateHandoff(id, "正在完成账号切换", "等待 Codex 客户端界面完整加载。", true, DesktopHandoffPhase.Finishing);
-                await desktop.WaitForReadyAsync(wait.Token,
-                    detail => UpdateHandoff(id, "正在完成账号切换", detail, true),
-                    requireLoadedInterface: true);
-                UpdateHandoff(id, "切换完成", sessionRecovery.Status ?? "客户端界面已就绪。", phase: DesktopHandoffPhase.Completed);
+                var completionDetail = sessionRecovery.Status ?? "客户端界面已就绪。";
+                using (var interfaceWait = CancellationTokenSource.CreateLinkedTokenSource(wait.Token)) {
+                    interfaceWait.CancelAfter(LoadedInterfaceWaitTimeout);
+                    try {
+                        await desktop.WaitForReadyAsync(interfaceWait.Token,
+                            detail => UpdateHandoff(id, "正在完成账号切换", detail, true),
+                            requireLoadedInterface: true);
+                    }
+                    catch (OperationCanceledException) when (interfaceWait.IsCancellationRequested && !wait.IsCancellationRequested) {
+                        completionDetail = "等待客户端界面就绪已达 90 秒，已跳过界面检测并完成账号切换。";
+                        MessageLog.Add("账号切换", completionDetail);
+                    }
+                }
+                wait.Token.ThrowIfCancellationRequested();
+                UpdateHandoff(id, "切换完成", completionDetail, phase: DesktopHandoffPhase.Completed);
                 // Allow the completed state to be presented before the host reply releases the operation lock.
                 var presented = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 context.Post(_ => presented.TrySetResult(), null);

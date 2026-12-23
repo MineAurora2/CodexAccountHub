@@ -101,6 +101,12 @@ public struct SubscriptionPresentation: Encodable, Equatable, Sendable {
         at now: Date,
         formatDay: (Date) -> String
     ) -> String {
+        if needsUpdate(at: now) || (fetchedAt == nil && historicalActiveUntil != nil) {
+            if let snapshot = activeUntil ?? (fetchedAt == nil ? historicalActiveUntil : nil) {
+                return String(format: L10n.string("subscription_snapshot_until"), formatDay(snapshot))
+            }
+            return L10n.string("subscription_snapshot_missing")
+        }
         let base: String
         switch primary {
         case .pending:
@@ -118,9 +124,7 @@ public struct SubscriptionPresentation: Encodable, Equatable, Sendable {
                 base = L10n.string("subscription_live_active")
             }
         }
-        return needsUpdate(at: now)
-            ? base + " · " + L10n.string("subscription_live_needs_update")
-            : base
+        return base
     }
 
     public func detailText(

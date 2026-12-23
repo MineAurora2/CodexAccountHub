@@ -36,6 +36,12 @@ public sealed record SubscriptionPresentation(
 
     public string FormatPrimary(DateTimeOffset now, Func<string, string> text)
     {
+        if (NeedsUpdate(now) || (FetchedAt == null && HistoricalActiveUntil != null)) {
+            var snapshot = ActiveUntil ?? (FetchedAt == null ? HistoricalActiveUntil : null);
+            return snapshot is { } date
+                ? FormatTemplate(text("subscription_snapshot_until"), date.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+                : text("subscription_snapshot_missing");
+        }
         var label = Primary switch
         {
             "free" => text("subscription_live_free"),
@@ -45,7 +51,7 @@ public sealed record SubscriptionPresentation(
             "active" => text("subscription_live_active"),
             _ => text("subscription_live_pending"),
         };
-        return NeedsUpdate(now) ? label + " · " + text("subscription_live_needs_update") : label;
+        return label;
     }
 
     public string FormatDetail(DateTimeOffset now, Func<string, string> text, CultureInfo culture)

@@ -50,6 +50,7 @@ internal static partial class Program
             try {
                 var client = new FixtureClient();
                 var native = Settings();
+                native.UpdateStrategy = SoftwareUpdateStrategy.Notify;
                 window = new MainWindow(client, native, dataPath: root);
                 await native.CheckUpdatesAsync();
                 await Dispatcher.Yield(DispatcherPriority.SystemIdle);

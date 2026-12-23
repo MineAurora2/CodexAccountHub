@@ -179,7 +179,10 @@ internal static partial class Program
                         AutomaticSwitchStatus = "当前账号额度充足。",
                         Accounts = client.State.Accounts.Select(row => row with {
                             Profile = row.Profile with { LastUsedAt = now },
-                            SubscriptionView = row.SubscriptionView! with { FetchedAt = now, StaleAfter = now.AddHours(1) }
+                            // Only successful reads can refresh the live timestamp. A failed
+                            // first sync still has no live record and keeps its historical snapshot.
+                            SubscriptionView = row.SubscriptionView!.FetchedAt == null ? row.SubscriptionView
+                                : row.SubscriptionView with { FetchedAt = now, StaleAfter = now.AddHours(1) }
                         }).ToArray()
                     };
                     client.RaiseChanged(); PumpBackground(); window.RefreshIfVisible(); window.UpdateLayout();

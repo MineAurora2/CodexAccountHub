@@ -117,10 +117,11 @@ public partial class App : Application
                     if (updates != null) { updates.Interval = TimeSpan.FromSeconds(5); updates.Start(); }
                     return;
                 }
-                await native.CheckUpdatesIfDueAsync();
+                await native.CheckAutomaticUpdatesAsync(updatesRoot);
                 ScheduleUpdateCheck();
             };
             native.UpdateScheduleChanged += ScheduleUpdateCheck;
+            native.UpdateStrategyChanged += PrepareUpdateForStrategy;
             ScheduleUpdateCheck();
         } catch (Exception ex) {
             messageLog?.Add("应用", ex.Message);
@@ -135,6 +136,13 @@ public partial class App : Application
         if (exiting || updates == null || native?.NextAutomaticUpdateDelay() is not { } delay) return;
         updates.Interval = delay > TimeSpan.Zero ? delay : TimeSpan.FromSeconds(1);
         updates.Start();
+    }
+
+    private async void PrepareUpdateForStrategy()
+    {
+        if (exiting || native == null || window == null) return;
+        var updatesRoot = Path.Combine(window.DataPath, "updates");
+        await native.PrepareSilentUpdateAsync(updatesRoot);
     }
 
     private async Task ApplyUpdateModeAsync(string[] args)
@@ -152,11 +160,13 @@ public partial class App : Application
                 Shutdown(1);
                 return;
             }
-            await WindowsUpdater.ApplyUpdateAsync(stagedExePath, target, parentPid, staging, relaunchInBackground);
+            await WindowsUpdater.ApplyUpdateAsync(stagedExePath, target, parentPid, staging, relaunchInBackground,
+                launchTarget: !args.Contains("--no-relaunch"));
             Shutdown(0);
         } catch (Exception ex) {
             messageLog?.Add("更新", ex.Message);
-            MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Information);
+            if (!args.Contains("--silent"))
+                MessageBox.Show(ex.Message, DisplayName, MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown(1);
         }
     }
@@ -190,7 +200,11 @@ public partial class App : Application
         startupProxyCancellation.Cancel();
         updates?.Stop();
         updates = null;
-        if (native != null) native.UpdateScheduleChanged -= ScheduleUpdateCheck;
+        if (native != null) {
+            native.UpdateScheduleChanged -= ScheduleUpdateCheck;
+            native.UpdateStrategyChanged -= PrepareUpdateForStrategy;
+            await native.StopSilentUpdateAsync();
+        }
         activationListener?.Unregister(null);
         activationListener = null;
         if (client != null) {
@@ -286,6 +300,7 @@ public partial class App : Application
     private async Task QuitAsync() {
         if (exiting || updatingRestart || window?.IsBusy == true || native?.IsInstalling == true) return;
         await ReleaseRuntimeAsync();
+        native?.ApplyPreparedUpdateOnExit();
         Shutdown();
     }
     private async Task SelfTestAsync(bool checkBrowser = false) {
@@ -324,6 +339,7 @@ public partial class App : Application
         Shutdown(exitCode);
     }
     protected override void OnExit(ExitEventArgs e) {
+        if (!updatingRestart) native?.ApplyPreparedUpdateOnExit();
         ReleaseNativeHandles();
         base.OnExit(e);
     }

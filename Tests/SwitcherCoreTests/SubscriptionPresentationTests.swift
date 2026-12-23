@@ -22,10 +22,15 @@ struct SubscriptionPresentationTests {
         let historical = SubscriptionSnapshot(activeUntil: historicalUntil, lastChecked: historicalChecked)
         let failed = SubscriptionPresentation(state: .unavailable("Network timeout"), historical: historical)
         #expect(failed.primary == .pending && failed.requiresUpdateImmediately && failed.needsUpdate(at: fetchedAt))
+        #expect(failed.primaryText(at: fetchedAt, formatDay: day) == "有效至 \(day(historicalUntil))（上次快照）")
         let failedDetail = failed.detailText(at: fetchedAt, formatDay: day, formatTimestamp: timestamp)
         #expect(failedDetail.contains(String(format: L10n.string("subscription_live_refresh_failed"), "Network timeout")))
         #expect(failedDetail.contains(String(format: L10n.string("subscription_live_history"), day(historicalUntil), timestamp(historicalChecked))))
 
+        #expect(SubscriptionPresentation(state: .unavailable("timeout"), historical: nil)
+            .primaryText(at: fetchedAt, formatDay: day) == "暂无有效期快照")
+        #expect(SubscriptionPresentation(state: .idle, historical: historical)
+            .primaryText(at: fetchedAt, formatDay: day) == "有效至 \(day(historicalUntil))（上次快照）")
         let live = LiveSubscription(activeUntil: activeUntil, planType: "plus", isActive: true, willRenew: true, isDelinquent: false, fetchedAt: fetchedAt)
         let paid = SubscriptionPresentation(state: .loaded(live), historical: nil)
         #expect(paid.primary == .activeUntil && paid.staleAfter == fetchedAt.addingTimeInterval(600))
@@ -38,7 +43,7 @@ struct SubscriptionPresentationTests {
 
         let atDeadline = fetchedAt.addingTimeInterval(600)
         #expect(paid.needsUpdate(at: atDeadline))
-        #expect(paid.primaryText(at: atDeadline, formatDay: day) == freshPrimary + " · " + L10n.string("subscription_live_needs_update"))
+        #expect(paid.primaryText(at: atDeadline, formatDay: day) == "有效至 \(day(activeUntil))（上次快照）")
         let staleDetail = paid.detailText(at: atDeadline, formatDay: day, formatTimestamp: timestamp)
         #expect(staleDetail.contains(L10n.string("subscription_live_stale_hint")))
         #expect(staleDetail.components(separatedBy: timestamp(fetchedAt)).count - 1 == 1)
@@ -53,7 +58,7 @@ struct SubscriptionPresentationTests {
         #expect(cachedDetail.contains(L10n.string("subscription_refresh_pending")))
         #expect(!cachedDetail.contains(L10n.string("subscription_live_stale_hint")))
         #expect(cachedPresentation.primaryText(at: fetchedAt, formatDay: day)
-            .contains(L10n.string("subscription_live_needs_update")))
+            == "有效至 \(day(activeUntil))（上次快照）")
         #expect(cachedPresentation.detailText(at: fetchedAt, formatDay: day, formatTimestamp: timestamp)
             .contains(L10n.string("subscription_refresh_pending")))
     }

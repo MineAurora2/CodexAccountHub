@@ -163,7 +163,7 @@ public sealed partial class MainWindow
             : state.Stage == "正在结束等待" ? "完成收尾后恢复操作，已发送的消息仍可能执行。"
             : new[] { "完成后将自动启动客户端，请稍候。", native.AutoContinueDesktopSessions
                     ? "启动完成后，将继续恢复之前的会话。" : "客户端就绪后，切换器将自动恢复操作。",
-                "全部确认后，切换器将自动恢复操作。", "客户端界面加载就绪后，自动完成切换。" }[phase];
+                "全部确认后，切换器将自动恢复操作。", "界面就绪后自动完成，等待超过 90 秒将跳过检测。" }[phase];
         handoffExtra!.Text = string.Join("\n", lines.Skip(1));
         handoffExtra.Margin = new Thickness(0, handoffExtra.Text.Length == 0 ? 0 : 6, 0, 0);
         var now = DateTimeOffset.UtcNow;

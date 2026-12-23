@@ -47,6 +47,8 @@ internal static partial class Program
             var simulatedNow = new DateTimeOffset(2026, 9, 15, 9, 30, 0, TimeSpan.FromHours(8));
             var window = new MainWindow(client, native: FixtureSettings(), clock: () => simulatedNow);
             Assert(window.Icon != null, "The taskbar and title bar must use the packaged application logo.");
+            Assert(window.Title == $"{App.DisplayName} v{FixtureSettings().Version}",
+                "The application title must include the running assembly version.");
             using (var stream = Application.GetResourceStream(App.IconUri).Stream)
             using (var trayIcon = new System.Drawing.Icon(stream, 16, 16))
             using (var pixels = trayIcon.ToBitmap())
@@ -107,14 +109,14 @@ internal static partial class Program
                 && liveTip.Contains("自动续费：已开启") && liveTip.Contains("欠费状态：否")
                 && liveTip.Contains("历史登录快照（非实时）"),
                 "Home shows live subscription primary line and full details in tooltip.");
-            var failedSubBlock = All<TextBlock>(window).SingleOrDefault(text => text.Text == "订阅日期：待同步 · 待更新");
+            var failedSubBlock = All<TextBlock>(window).SingleOrDefault(text => text.Text == "有效至 2099-10-17（上次快照）");
             Assert(failedSubBlock != null && failedSubBlock.ToolTip is string failedTip
                 && failedTip.Contains("刷新失败：Network timeout") && failedTip.Contains("历史登录快照（非实时）"),
                 "First-sync failure with historical snapshot keeps main line as pending needs-update and puts error + history in tooltip.");
             simulatedNow = simulatedNow.AddMinutes(10);
             window.RefreshIfVisible();
             window.UpdateLayout();
-            Assert(All<TextBlock>(window).Any(text => text.Text == "有效至 2099-10-17 · 待更新"),
+            Assert(All<TextBlock>(window).Any(text => text.Text == "有效至 2099-10-17（上次快照）"),
                 "Crossing the core staleAfter deadline updates the subscription line without a new network snapshot.");
             simulatedNow = simulatedNow.AddMinutes(-10);
             window.RefreshIfVisible();
@@ -212,6 +214,15 @@ internal static partial class Program
             SelectSettingsTab(window, 3);
             Render(window, Path.Combine(output, "settings-updates-zh.png"));
             var updateFrequency = All<ComboBox>(window).Single(box => AutomationName(box) == "检查频率");
+            var updateStrategy = All<ComboBox>(window).Single(box => AutomationName(box) == "更新策略");
+            Assert(updateStrategy.Items.Cast<string>().SequenceEqual(new[] { "后台静默更新", "弹窗提醒更新" })
+                && updateStrategy.SelectedItem as string == "后台静默更新", "Update strategy must default to silent and offer reminders.");
+            updateStrategy.SelectedIndex = 1;
+            window.Navigate("accounts"); window.Navigate("settings"); SelectSettingsTab(window, 3);
+            Assert(All<ComboBox>(window).Single(box => AutomationName(box) == "更新策略").SelectedItem as string == "弹窗提醒更新"
+                && FixtureSettings().UpdateStrategy == SoftwareUpdateStrategy.Notify,
+                "The update strategy must persist when settings are recreated.");
+            All<ComboBox>(window).Single(box => AutomationName(box) == "更新策略").SelectedIndex = 0;
             Assert(updateFrequency.Items.Cast<string>().SequenceEqual(new[] { "一小时", "一天", "一周", "不检查" })
                 && updateFrequency.SelectedItem as string == "一小时", "Update settings must offer all four frequencies and default to hourly.");
             foreach (var choice in new[] { "一天", "一周", "不检查", "一小时" }) {
@@ -221,10 +232,10 @@ internal static partial class Program
                 Assert(All<ComboBox>(window).Single(box => AutomationName(box) == "检查频率").SelectedItem as string == choice,
                     "Update frequency must persist when the settings view is recreated.");
                 Assert(All<TextBlock>(window).Any(text => text.Text == (choice switch {
-                    "一天" => "每天检查一次，有新版本时弹窗提醒。",
-                    "一周" => "每周检查一次，有新版本时弹窗提醒。",
+                    "一天" => "每天检查一次。",
+                    "一周" => "每周检查一次。",
                     "不检查" => "已关闭自动检查，仍可手动检查更新。",
-                    _ => "每小时检查一次，有新版本时弹窗提醒。",
+                    _ => "每小时检查一次。",
                 })), "Update hints must reflect the selected frequency.");
                 Assert(All<Button>(window).Single(button => AutomationName(button) == "检查更新").IsEnabled,
                     "Manual update checks must stay available at every frequency.");
@@ -324,6 +335,7 @@ internal static partial class Program
             VerifyManualRefresh(output);
             VerifyUpdateFrequencyAsync().GetAwaiter().GetResult();
             Task.Run(VerifyNativeSettingsUpdateFlowsAsync).GetAwaiter().GetResult();
+            VerifySilentUpdateStrategy(output);
             VerifyUpdatePresentation(output);
             BatchLoginUiChecks.Run(client);
             Console.WriteLine("PASS: native taskbar window, focus persistence, compact home, full-row confirmation, management, immediate settings and optional five-hour usage.");
@@ -464,7 +476,7 @@ internal static partial class Program
                         Assert(address.TranslatePoint(new Point(), window).X >= badge.TranslatePoint(new Point(), window).X + badge.ActualWidth,
                             "Badge must not overlap the email, including long addresses.");
                         if (identity == "note") Assert(address.Text == profile.Email, "With a note, the badge belongs on the email line.");
-                        if (plan == "stale") Assert(badge.ToolTip is string tip && tip.Contains("Network timeout") && tip.Contains("待更新"),
+                        if (plan == "stale") Assert(badge.ToolTip is string tip && tip.Contains("Network timeout") && tip.Contains("上次保存的订阅快照"),
                             "Cached plan badges must explain their stale state and refresh failure.");
                     }
                 }
@@ -845,14 +857,14 @@ internal static partial class Program
                 ["usage"] = "用量", ["resets"] = "重置于", ["reset_credits"] = "重置次数", ["unknown"] = "未知", ["left"] = "% 剩余", ["manage"] = "管理账号", ["settings"] = "设置", ["quit"] = "退出应用",
                 ["subscription_live_pending"] = "订阅日期：待同步", ["subscription_live_until"] = "有效至 %@",
                 ["subscription_live_active"] = "订阅已生效", ["subscription_live_inactive"] = "无有效订阅",
-                ["subscription_live_free"] = "免费方案", ["subscription_live_needs_update"] = "待更新",
+                ["subscription_live_free"] = "免费方案", ["subscription_snapshot_until"] = "有效至 %@（上次快照）", ["subscription_snapshot_missing"] = "暂无有效期快照",
                 ["subscription_live_source"] = "数据来源：ChatGPT 订阅服务", ["subscription_live_updated"] = "更新于 %@",
                 ["subscription_live_plan"] = "方案：%@", ["subscription_live_status_active"] = "订阅状态：已生效",
                 ["subscription_live_status_inactive"] = "订阅状态：未生效", ["subscription_live_renew_on"] = "自动续费：已开启",
                 ["subscription_live_renew_off"] = "自动续费：未开启", ["subscription_live_renew_unknown"] = "自动续费：未知",
                 ["subscription_live_delinquent_yes"] = "欠费状态：是", ["subscription_live_delinquent_no"] = "欠费状态：否",
                 ["subscription_live_delinquent_unknown"] = "欠费状态：未知", ["subscription_live_last_success"] = "上次成功更新时间：%@",
-                ["subscription_live_never_succeeded"] = "更新时间：尚未成功同步", ["subscription_live_stale_hint"] = "待更新。当前显示的是上次成功同步的结果。",
+                ["subscription_live_never_succeeded"] = "更新时间：尚未成功同步", ["subscription_live_stale_hint"] = "当前显示上次保存的订阅快照，刷新成功后更新。",
                 ["subscription_live_refresh_failed"] = "刷新失败：%@", ["subscription_live_history"] = "历史登录快照（非实时）：有效至 %@；最近核验于 %@。",
                 ["subscription_refresh_pending"] = "正在等待更新订阅信息。",
                 ["accounts"] = "账号", ["drag_to_reorder"] = "拖动调整顺序", ["back"] = "返回", ["active"] = "当前", ["remove"] = "移除", ["add_account"] = "添加账号",

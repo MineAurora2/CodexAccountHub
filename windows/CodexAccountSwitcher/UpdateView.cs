@@ -27,7 +27,7 @@ public sealed partial class MainWindow
 
     private void QueueUpdatePrompt()
     {
-        if (updatePromptQueued || closingForExit || Dispatcher.HasShutdownStarted
+        if (native.UpdateStrategy != SoftwareUpdateStrategy.Notify || updatePromptQueued || closingForExit || Dispatcher.HasShutdownStarted
             || native.IsChecking || native.UpdateError != null || native.AvailableUpdate is not { } update
             || promptedUpdateVersions.Contains(update.Version)) return;
 
@@ -41,9 +41,9 @@ public sealed partial class MainWindow
     private async Task ShowUpdatePromptAsync(bool manual = false)
     {
         if (closingForExit || !IsVisible || WindowState == WindowState.Minimized || IsBusy
-            || native.IsChecking || refreshingAccounts || State.IsAddingAccount || organizationDialogOpen
+            || native.IsChecking || native.IsPreparingSilentUpdate || refreshingAccounts || State.IsAddingAccount || organizationDialogOpen
             || isDragging || native.AvailableUpdate is not { } update) return;
-        if (!manual && (!IsActive || native.UpdateError != null || promptedUpdateVersions.Contains(update.Version)
+        if (!manual && (native.UpdateStrategy != SoftwareUpdateStrategy.Notify || !IsActive || native.UpdateError != null || promptedUpdateVersions.Contains(update.Version)
             || Keyboard.FocusedElement is TextBox || activeComboBoxes.Any(box => box.IsDropDownOpen))) return;
 
         var version = update.Version.ToString(3);

@@ -74,6 +74,11 @@ internal static class DesktopCloseChecks
             Prepare(newExecutable, "loaded-interface");
             await DesktopHandoffChecks.VerifyLoadedInterfaceAsync(Path.Combine(root, "handoff-loaded"), controller);
             await controller.CloseAsync(CancellationToken.None);
+            foreach (var cancel in new[] { false, true }) {
+                Prepare(newExecutable);
+                await DesktopHandoffChecks.VerifyUnloadedInterfaceAsync(Path.Combine(root, cancel ? "handoff-interface-cancel" : "handoff-interface-timeout"), controller, cancel);
+                await controller.CloseAsync(CancellationToken.None);
+            }
             await VerifySelfProtectionAsync();
             await controller.CloseAsync(CancellationToken.None);
             Console.WriteLine("PASS: closing an already stopped Desktop is harmless.");

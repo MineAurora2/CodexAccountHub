@@ -171,6 +171,8 @@ internal static class DesktopHandoffChecks
         await File.WriteAllTextAsync(Path.Combine(root, "finish"), "yes");
         await using var client = new CoreClient(Environment.ProcessPath!, root, Path.Combine(root, "active"),
             desktopController: desktop);
+        Require(client.LoadedInterfaceWaitTimeout == TimeSpan.FromSeconds(90),
+            "The final interface check must have a 90-second default budget.");
         var finishing = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
         var completionWasLocked = false;
@@ -199,6 +201,60 @@ internal static class DesktopHandoffChecks
             && File.ReadAllText(Path.Combine(root, "reply")) == "success",
             "A successful handoff must wait for the loaded interface before completion and unlocking.");
         Console.WriteLine("PASS: delayed client content keeps final stage locked until interface readiness, then completion and unlock.");
+    }
+
+    internal static async Task VerifyUnloadedInterfaceAsync(string root, DesktopController desktop, bool cancel)
+    {
+        Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(Path.Combine(root, "handoff-host-fixture"), "finishing-delay");
+        await File.WriteAllTextAsync(Path.Combine(root, "finish"), "yes");
+        var startedAt = DateTimeOffset.UtcNow;
+        var clockTicks = startedAt.UtcTicks;
+        await using var client = new CoreClient(Environment.ProcessPath!, root, Path.Combine(root, "active"),
+            desktopController: desktop,
+            now: () => new DateTimeOffset(Interlocked.Read(ref clockTicks), TimeSpan.Zero)) {
+            // Shorten only the test budget; startup and recovery still follow their normal paths.
+            LoadedInterfaceWaitTimeout = TimeSpan.FromMilliseconds(1500)
+        };
+        await VerifyAsync();
+
+        async Task VerifyAsync()
+        {
+            var finishing = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var completed = false;
+            var completionDetail = "";
+            client.Changed += () => {
+                if (client.DesktopHandoff?.Phase == DesktopHandoffPhase.Finishing)
+                    finishing.TrySetResult(Stopwatch.GetTimestamp());
+                if (client.DesktopHandoff?.Phase == DesktopHandoffPhase.Completed) {
+                    completionDetail = client.DesktopHandoff.Detail;
+                    completed = true;
+                }
+            };
+            var operation = client.CommandAsync("switch", Guid.NewGuid());
+            var started = await finishing.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            if (cancel) {
+                Interlocked.Exchange(ref clockTicks, startedAt.AddSeconds(15).UtcTicks);
+                client.EndDesktopWaiting();
+            }
+            await operation.WaitAsync(TimeSpan.FromSeconds(5));
+            Require(client.DesktopHandoff == null, "Final-stage timeout or cancellation must release the handoff lock after cleanup.");
+            if (cancel) {
+                Require(!completed && File.ReadAllText(Path.Combine(root, "reply")).Contains("已结束等待")
+                    && !client.MessageLog.Read().Any(entry => entry.Message.Contains("已跳过界面检测")),
+                    "Manual cancellation must remain incomplete and must not be mistaken for an automatic timeout skip.");
+            }
+            else {
+                Require(Stopwatch.GetElapsedTime(started) >= client.LoadedInterfaceWaitTimeout
+                    && completed && completionDetail.Contains("已跳过界面检测")
+                    && File.ReadAllText(Path.Combine(root, "reply")) == "success"
+                    && client.MessageLog.Read().Any(entry => entry.Message.Contains("已跳过界面检测")),
+                    "An unloaded interface must be skipped only after its budget, then logged and completed successfully.");
+            }
+        }
+        Console.WriteLine(cancel
+            ? "PASS: manual cancellation during final interface detection remains incomplete and unlocks after cleanup."
+            : "PASS: final interface timeout skips detection, logs the outcome and completes the handoff successfully.");
     }
 
     internal static async Task<int> RunHostFixtureAsync(string root)

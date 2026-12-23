@@ -87,7 +87,7 @@ public sealed partial class MainWindow : Window
         stalenessTimer.Tick += (_, _) => RefreshIfVisible();
         Icon = System.Windows.Media.Imaging.BitmapFrame.Create(App.IconUri);
         ApplyAppearance();
-        Title = App.DisplayName; Width = 420; Height = Math.Min(560, SystemParameters.WorkArea.Height - 24);
+        Title = $"{App.DisplayName} v{this.native.Version}"; Width = 420; Height = Math.Min(560, SystemParameters.WorkArea.Height - 24);
         MinWidth = 420; MinHeight = 440; SizeToContent = SizeToContent.Manual;
         WindowStyle = WindowStyle.SingleBorderWindow; ResizeMode = ResizeMode.CanResize;
         Background = B("Surface"); ShowInTaskbar = true;

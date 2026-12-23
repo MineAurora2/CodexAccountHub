@@ -16,6 +16,7 @@ namespace CodexAccountSwitcher;
 public sealed record UpdateRestartHooks(Func<bool> TryBegin, Action Cancel, Func<Task> Complete);
 
 public enum UpdateCheckFrequency { Hourly, Daily, Weekly, Never }
+public enum SoftwareUpdateStrategy { Silent, Notify }
 internal enum UpdateInstallPhase { Downloading, Verifying, Restarting }
 
 public sealed class NativeSettings
@@ -34,6 +35,10 @@ public sealed class NativeSettings
     private readonly Func<DateTimeOffset> utcNow;
     private CancellationTokenSource? downloadCancellation;
     private bool recheckPendingUpdate;
+    private CancellationTokenSource? silentCancellation;
+    private Task? silentPreparation;
+    private (AvailableWindowsUpdate Update, StagedWindowsUpdate Staged, string Target)? preparedUpdate;
+    private bool stoppingUpdates;
 
     public NativeSettings()
         : this(null, null, null, null, null, WindowsUpdater.PublicKeySpkiBase64)
@@ -109,6 +114,26 @@ public sealed class NativeSettings
         }
     }
 
+    public SoftwareUpdateStrategy UpdateStrategy
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(settingsKey);
+            return key?.GetValue("UpdateStrategy") is string saved
+                && Enum.TryParse<SoftwareUpdateStrategy>(saved, out var strategy) && Enum.IsDefined(strategy)
+                ? strategy : SoftwareUpdateStrategy.Silent;
+        }
+        set
+        {
+            if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
+            using (var key = Registry.CurrentUser.CreateSubKey(settingsKey))
+                key.SetValue("UpdateStrategy", value.ToString());
+            if (value != SoftwareUpdateStrategy.Silent) silentCancellation?.Cancel();
+            UpdateStrategyChanged?.Invoke();
+            Changed?.Invoke();
+        }
+    }
+
     internal TimeSpan? NextAutomaticUpdateDelay()
     {
         var interval = UpdateFrequency switch
@@ -154,16 +179,95 @@ public sealed class NativeSettings
     public bool IsChecking { get; private set; }
     internal UpdateInstallPhase? InstallPhase { get; private set; }
     public bool IsInstalling => InstallPhase != null;
+    public bool IsPreparingSilentUpdate => silentPreparation is { IsCompleted: false };
+    public string? PreparedUpdateVersion => preparedUpdate?.Update.Version.ToString(3);
     public int? DownloadPercent { get; private set; }
     public bool CanCancelInstall => InstallPhase == UpdateInstallPhase.Downloading
         && downloadCancellation is { IsCancellationRequested: false };
     public string? UpdateError { get; private set; }
     public event Action? Changed;
     internal event Action? UpdateScheduleChanged;
+    internal event Action? UpdateStrategyChanged;
+
+    internal async Task CheckAutomaticUpdatesAsync(string updatesRoot)
+    {
+        await CheckUpdatesIfDueAsync();
+        await PrepareSilentUpdateAsync(updatesRoot);
+    }
+
+    internal Task PrepareSilentUpdateAsync(string updatesRoot)
+    {
+        if (IsPreparingSilentUpdate) return silentPreparation!;
+        if (stoppingUpdates || UpdateStrategy != SoftwareUpdateStrategy.Silent || IsChecking || IsInstalling
+            || UpdateError != null || AvailableUpdate is not { } update
+            || preparedUpdate?.Update.Version == update.Version) return Task.CompletedTask;
+        silentPreparation = PrepareSilentUpdateCoreAsync(update, updatesRoot);
+        return silentPreparation;
+    }
+
+    private async Task PrepareSilentUpdateCoreAsync(AvailableWindowsUpdate update, string updatesRoot)
+    {
+        // Publish the task before notifying the UI or allowing shutdown to cancel it.
+        await Task.Yield();
+        using var cts = new CancellationTokenSource();
+        silentCancellation = cts;
+        StagedWindowsUpdate? staged = null;
+        try
+        {
+            if (stoppingUpdates || UpdateStrategy != SoftwareUpdateStrategy.Silent) return;
+            var target = currentProcessPath();
+            if (string.IsNullOrEmpty(target) || !canWriteToDirectory(target))
+            {
+                UpdateError = "更新目录不可写，请将软件移至可写目录后重试。";
+                return;
+            }
+            Changed?.Invoke();
+            using var http = createHttpClient(TimeSpan.FromMinutes(10));
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("CodexAccountHub/" + Version);
+            staged = await WindowsUpdater.DownloadAndVerifyAsync(update, updatesRoot, http, null, cts.Token, publicKeySpkiBase64);
+            cts.Token.ThrowIfCancellationRequested();
+            if (preparedUpdate is { } previous)
+                WindowsUpdater.TryDeleteOwnedDirectory(updatesRoot, previous.Staged.StagingDirectory);
+            preparedUpdate = (update, staged, target);
+            staged = null;
+        }
+        catch (OperationCanceledException) { }
+        catch (CryptographicException) { UpdateError = "update_verify_failed"; }
+        catch (Exception) { UpdateError = "update_download_failed"; }
+        finally
+        {
+            if (staged != null) WindowsUpdater.TryDeleteOwnedDirectory(updatesRoot, staged.StagingDirectory);
+            silentCancellation = null;
+            // IsPreparingSilentUpdate must be false when observers render the completed state.
+            silentPreparation = null;
+            Changed?.Invoke();
+        }
+    }
+
+    internal async Task StopSilentUpdateAsync()
+    {
+        stoppingUpdates = true;
+        silentCancellation?.Cancel();
+        if (silentPreparation is { } pending) await pending;
+    }
+
+    internal void ApplyPreparedUpdateOnExit()
+    {
+        if (UpdateStrategy != SoftwareUpdateStrategy.Silent || preparedUpdate is not { } prepared) return;
+        try
+        {
+            var start = CreateUpdateHelperStart(prepared.Staged, prepared.Target, relaunchInBackground: false);
+            start.ArgumentList.Add("--no-relaunch");
+            start.ArgumentList.Add("--silent");
+            using var helper = startProcess(start) ?? throw new IOException("无法启动更新安装程序。");
+            preparedUpdate = null;
+        }
+        catch (Exception) { UpdateError = "update_install_on_exit_failed"; }
+    }
 
     public async Task CheckUpdatesAsync()
     {
-        if (IsChecking || IsInstalling) return;
+        if (stoppingUpdates || IsChecking || IsInstalling || IsPreparingSilentUpdate) return;
         IsChecking = true;
         UpdateError = null;
         recheckPendingUpdate = false;
@@ -206,7 +310,7 @@ public sealed class NativeSettings
 
     public async Task InstallUpdateAsync(UpdateRestartHooks restartHooks, bool relaunchInBackground, string updatesRoot)
     {
-        if (AvailableUpdate is not { } update || IsChecking || IsInstalling) return;
+        if (stoppingUpdates || AvailableUpdate is not { } update || IsChecking || IsInstalling || IsPreparingSilentUpdate) return;
         string? currentExe;
         try
         {
@@ -249,9 +353,18 @@ public sealed class NativeSettings
                     Changed?.Invoke();
                 }
             });
-            staged = await WindowsUpdater.DownloadAndVerifyAsync(
-                update, updatesRoot, http, progress, cts.Token, publicKeySpkiBase64,
-                () => SetInstallPhaseAsync(UpdateInstallPhase.Verifying));
+            if (preparedUpdate is { } prepared && prepared.Update.Version == update.Version)
+            {
+                staged = prepared.Staged;
+                preparedUpdate = null;
+                await SetInstallPhaseAsync(UpdateInstallPhase.Verifying);
+            }
+            else
+            {
+                staged = await WindowsUpdater.DownloadAndVerifyAsync(
+                    update, updatesRoot, http, progress, cts.Token, publicKeySpkiBase64,
+                    () => SetInstallPhaseAsync(UpdateInstallPhase.Verifying));
+            }
             downloadCancellation = null;
 
             if (!restartHooks.TryBegin())
@@ -264,20 +377,7 @@ public sealed class NativeSettings
             restartReserved = true;
             await SetInstallPhaseAsync(UpdateInstallPhase.Restarting);
 
-            var start = new ProcessStartInfo(staged.ExecutablePath)
-            {
-                UseShellExecute = false,
-                WorkingDirectory = staged.StagingDirectory,
-            };
-            start.ArgumentList.Add("--apply-update");
-            start.ArgumentList.Add("--target");
-            start.ArgumentList.Add(currentExe);
-            start.ArgumentList.Add("--parent-pid");
-            start.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-            start.ArgumentList.Add("--staging");
-            start.ArgumentList.Add(staged.StagingDirectory);
-            if (relaunchInBackground)
-                start.ArgumentList.Add("--background");
+            var start = CreateUpdateHelperStart(staged, currentExe, relaunchInBackground);
 
             try
             {
@@ -318,6 +418,24 @@ public sealed class NativeSettings
             cts.Dispose();
             if (!completedRestart) Changed?.Invoke();
         }
+    }
+
+    private static ProcessStartInfo CreateUpdateHelperStart(StagedWindowsUpdate staged, string target, bool relaunchInBackground)
+    {
+        var start = new ProcessStartInfo(staged.ExecutablePath)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = staged.StagingDirectory,
+        };
+        start.ArgumentList.Add("--apply-update");
+        start.ArgumentList.Add("--target");
+        start.ArgumentList.Add(target);
+        start.ArgumentList.Add("--parent-pid");
+        start.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        start.ArgumentList.Add("--staging");
+        start.ArgumentList.Add(staged.StagingDirectory);
+        if (relaunchInBackground) start.ArgumentList.Add("--background");
+        return start;
     }
 
     private void OpenUpdate()

@@ -240,6 +240,24 @@ public sealed partial class MainWindow
     private StackPanel UpdateSettings()
     {
         var settings = SettingsPanel(T("settings_updates"));
+        var strategies = new[] { SoftwareUpdateStrategy.Silent, SoftwareUpdateStrategy.Notify };
+        var strategy = TrackedComboBox(new[] { "后台静默更新", "弹窗提醒更新" }, Array.IndexOf(strategies, native.UpdateStrategy));
+        strategy.Width = 140;
+        AutomationProperties.SetName(strategy, "更新策略");
+        strategy.SelectionChanged += (_, _) => {
+            if (IsHandoffLocked || strategy.SelectedIndex < 0) return;
+            try { native.UpdateStrategy = strategies[strategy.SelectedIndex]; }
+            catch (Exception ex) { localError = ex.Message; Render(preserveScroll: true); }
+        };
+        var strategyRow = SettingsChoice("更新策略", strategy);
+        strategyRow.MinHeight = 44;
+        settings.Children.Add(strategyRow);
+        var strategyHint = Text(native.UpdateStrategy == SoftwareUpdateStrategy.Silent
+            ? "发现新版本后在后台下载并校验，不打断使用。退出软件后自动安装，下次启动使用新版本。"
+            : "发现新版本后弹窗提醒，确认后下载、安装并重启。", 10.5, muted: true);
+        strategyHint.TextWrapping = TextWrapping.Wrap;
+        strategyHint.Margin = new Thickness(0, 0, 0, 8);
+        settings.Children.Add(strategyHint);
         var frequencies = new[] { UpdateCheckFrequency.Hourly, UpdateCheckFrequency.Daily, UpdateCheckFrequency.Weekly, UpdateCheckFrequency.Never };
         var frequency = TrackedComboBox(new[] { "一小时", "一天", "一周", "不检查" }, Array.IndexOf(frequencies, native.UpdateFrequency));
         frequency.Width = 110;
@@ -261,20 +279,30 @@ public sealed partial class MainWindow
                 : T("update_installing");
             check = Button(T("cancel"), () => native.CancelUpdate());
             check.IsEnabled = native.CanCancelInstall;
+        } else if (native.IsPreparingSilentUpdate) {
+            hintText = "正在后台下载并校验更新，可继续使用软件。";
+            check = Button("后台下载中…", () => { });
+            check.IsEnabled = false;
         } else if (native.AvailableUpdate is { } available) {
             hintText = native.UpdateError != null
                 ? T(native.UpdateError)
-                : T("update_available").Replace("%@", available.Version.ToString(3));
+                : native.PreparedUpdateVersion is { } prepared
+                    ? $"版本 {prepared} 已就绪。" + (native.UpdateStrategy == SoftwareUpdateStrategy.Silent
+                        ? "退出软件后自动安装，下次启动生效。" : "点击更新可立即安装并重启。")
+                    : T("update_available").Replace("%@", available.Version.ToString(3));
             check = Button(T("update_action"), async () => await ShowUpdatePromptAsync(manual: true));
             check.IsEnabled = !native.IsChecking && !IsBusy && !refreshingAccounts && !State.IsAddingAccount;
         } else {
             hintText = native.UpdateError != null ? T(native.UpdateError) : native.UpdateFrequency switch {
-                UpdateCheckFrequency.Hourly => "每小时检查一次，有新版本时弹窗提醒。",
-                UpdateCheckFrequency.Daily => "每天检查一次，有新版本时弹窗提醒。",
-                UpdateCheckFrequency.Weekly => "每周检查一次，有新版本时弹窗提醒。",
+                UpdateCheckFrequency.Hourly => "每小时检查一次。",
+                UpdateCheckFrequency.Daily => "每天检查一次。",
+                UpdateCheckFrequency.Weekly => "每周检查一次。",
                 _ => "已关闭自动检查，仍可手动检查更新。",
             };
-            check = Button(T("check_for_updates"), async () => await native.CheckUpdatesAsync());
+            check = Button(T("check_for_updates"), async () => {
+                await native.CheckUpdatesAsync();
+                await native.PrepareSilentUpdateAsync(updatesRoot);
+            });
             check.IsEnabled = !native.IsChecking && !IsBusy;
         }
         var hint = Text(hintText, 10.5, muted: true); hint.Margin = new Thickness(0, 0, 0, 12); hint.TextWrapping = TextWrapping.Wrap; settings.Children.Add(hint); settings.Children.Add(Rule());
