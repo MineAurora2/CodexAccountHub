@@ -18,7 +18,7 @@ internal sealed class BatchLoginWindow : Window
     private readonly Action<bool> busyChanged;
     private readonly TextBox input = new() { AcceptsReturn = true, Height = 130, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, IsUndoEnabled = false };
     private readonly ObservableCollection<string> results = [];
-    private readonly TextBlock status = new() { Text = "每行：账号----密码----2FA密钥", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 10) };
+    private readonly TextBlock status = new() { Text = "每行：账号----密码----2FA密钥[----取件URL]；URL 及取件码暂忽略，每次新开来宾窗口登录", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 10) };
     private readonly Button parse = new() { Content = "解析预览", Margin = new Thickness(0, 0, 8, 0) };
     private readonly Button start = new() { Content = "开始登录", IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };
     private readonly Button resume = new() { Content = "继续检查", IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };

@@ -15,6 +15,8 @@ public sealed record LoginImportRow(int Line, string Email, string Status, Login
 
 public static class LoginImport
 {
+    private const string Separator = "----";
+
     public static IReadOnlyList<LoginImportRow> Parse(string input, IEnumerable<string> existingEmails)
     {
         var existing = existingEmails.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -25,16 +27,27 @@ public static class LoginImport
             var line = lines[i].Trim();
             if (line.Length == 0) continue;
             if (line.EndsWith('\\')) line = line[..^1].TrimEnd();
-            var first = line.IndexOf("----", StringComparison.Ordinal);
-            var last = line.LastIndexOf("----", StringComparison.Ordinal);
+            var first = line.IndexOf(Separator, StringComparison.Ordinal);
             // Do not display malformed raw lines: they may contain passwords.
-            if (first <= 0 || last < first + 4) { rows.Add(new(i + 1, "（格式错误）", "需要三个字段，以 ---- 分隔", null)); continue; }
+            if (first <= 0 || first + Separator.Length >= line.Length) {
+                rows.Add(new(i + 1, "（格式错误）", "需要三个字段，以 ---- 分隔", null)); continue;
+            }
             var email = line[..first].Trim();
             if (!MailAddress.TryCreate(email, out var address) || address.Address != email || !email.Contains('@')) {
                 rows.Add(new(i + 1, "（账号格式错误）", "邮箱格式无效", null)); continue;
             }
-            var password = line[(first + 4)..last];
-            var secret = line[(last + 4)..].Trim();
+            var fields = line[(first + Separator.Length)..].Split(Separator, StringSplitOptions.None);
+            if (fields.Length < 2) {
+                rows.Add(new(i + 1, email, "需要三个字段，以 ---- 分隔", null)); continue;
+            }
+
+            // Extended input is account----password----2FA----retrieval URL----retrieval code.
+            // The URL and every field after it are intentionally ignored for now. Preserve the
+            // legacy behavior that allows ---- inside the password in the three-field format.
+            var urlIndex = Array.FindIndex(fields, 2, LooksLikeRetrievalURL);
+            var secretIndex = urlIndex >= 0 ? urlIndex - 1 : fields.Length - 1;
+            var password = string.Join(Separator, fields[..secretIndex]);
+            var secret = fields[secretIndex].Trim();
             string? error = password.Length == 0 ? "密码不能为空" :
                 !TotpGenerator.TryGenerate(secret, DateTimeOffset.UtcNow, out _) ? "2FA 密钥格式无效" :
                 !seen.Add(email) ? "同批重复，已跳过" : existing.Contains(email) ? "账号已存在，已跳过" : null;
@@ -42,6 +55,11 @@ public static class LoginImport
         }
         return rows.ToArray();
     }
+
+    private static bool LooksLikeRetrievalURL(string value) =>
+        Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)
+        && (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            || uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
 }
 
 public sealed class LoginFailure(string code) : Exception(MessageFor(code))

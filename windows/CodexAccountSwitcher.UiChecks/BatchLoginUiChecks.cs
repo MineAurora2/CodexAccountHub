@@ -24,10 +24,11 @@ internal static class BatchLoginUiChecks
             var input = Find<TextBox>(window).Single();
             var retries = Find<ComboBox>(window).Single();
             Require((int)retries.SelectedItem == 3, "Batch login must default to three extra retries.");
-            input.Text = string.Join("\r\n", Enumerable.Range(1, 3).Select(i => $"batch{i}@example.test----fixture-password----GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"));
+            input.Text = string.Join("\r\n", Enumerable.Range(1, 3).Select(i => $"batch{i}@example.test----fixture-password----GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+                + (i == 1 ? "" : "----https://mail.example.test/get" + (i == 3 ? "----ignored-code" : ""))));
             Click(window, "解析预览");
             var list = Find<ListBox>(window).Single();
-            Require(input.Text.Length == 0 && list.Items.Count == 3 && list.Items.Cast<string>().All(row => !row.Contains("fixture-password") && !row.Contains("GEZDG")), "Parsed UI must clear raw input and hide passwords and secrets.");
+            Require(input.Text.Length == 0 && list.Items.Count == 3 && list.Items.Cast<string>().All(row => !row.Contains("fixture-password") && !row.Contains("GEZDG") && !row.Contains("mail.example.test") && !row.Contains("ignored-code")), "Parsed UI must clear raw input and hide passwords, secrets and retrieval fields.");
             Click(window, "开始登录");
             Wait(() => automation.Calls == 2);
             Require(busy && !input.IsEnabled && !retries.IsEnabled && !Button(window, "解析预览").IsEnabled, "Running batch must lock input, retry settings and account actions.");

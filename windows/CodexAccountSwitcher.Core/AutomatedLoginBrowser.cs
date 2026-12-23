@@ -42,17 +42,12 @@ public sealed class AutomatedLoginBrowser(string dataPath, NetworkProxy proxy) :
             catch (IOException) { throw new LoginFailure("network"); }
             PlaywrightRuntime.Initialize(System.Reflection.Assembly.GetEntryAssembly()!);
             playwright = await Playwright.CreateAsync();
-            var browser = FindBrowser();
             var root = Path.Combine(dataPath, "automated-browser");
             SecureFiles.CreatePrivateDirectory(root);
             profile = Path.Combine(root, Guid.NewGuid().ToString("N"));
             SecureFiles.CreatePrivateDirectory(profile);
-            var options = new BrowserTypeLaunchPersistentContextOptions {
-                ExecutablePath = browser, Headless = false, Timeout = 30_000,
-                Args = ["--no-first-run", "--disable-quic", "--disable-save-password-bubble"],
-                AcceptDownloads = false,
-            };
-            if (proxy.Enabled) options.Proxy = new Proxy { Server = proxy.Endpoint.GetLeftPart(UriPartial.Authority), Bypass = "localhost,127.0.0.1,[::1]" };
+            var options = GuestLaunchOptions(proxy);
+            progress("正在新建来宾浏览器窗口");
             context = await playwright.Chromium.LaunchPersistentContextAsync(profile, options);
             browserStarted = true;
             context.SetDefaultTimeout(8_000);
@@ -62,6 +57,17 @@ public sealed class AutomatedLoginBrowser(string dataPath, NetworkProxy proxy) :
         catch (LoginFailure) { throw; }
         catch (Exception) { throw new LoginFailure(browserStarted ? "automation" : "browserStart"); }
         finally { await DisposeAsync(); }
+    }
+
+    internal static BrowserTypeLaunchPersistentContextOptions GuestLaunchOptions(NetworkProxy proxy)
+    {
+        var options = new BrowserTypeLaunchPersistentContextOptions {
+            ExecutablePath = FindBrowser(), Headless = false, Timeout = 30_000,
+            Args = ["--guest", "--no-first-run", "--disable-quic", "--disable-save-password-bubble"],
+            AcceptDownloads = false,
+        };
+        if (proxy.Enabled) options.Proxy = new Proxy { Server = proxy.Endpoint.GetLeftPart(UriPartial.Authority), Bypass = "localhost,127.0.0.1,[::1]" };
+        return options;
     }
 
     // Test-only entry point uses local fixtures; production always enforces the official origin list.

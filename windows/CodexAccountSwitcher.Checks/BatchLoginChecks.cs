@@ -16,6 +16,16 @@ internal static class BatchLoginChecks
         Require(parsed.Count == 7 && parsed[0].Line == 2, "Original line numbers and all newline styles must survive parsing.");
         Require(parsed[0].Credential?.Password == " p\\*-%----tail " && parsed[0].Credential?.Secret == Secret, "First/last delimiters preserve literal password characters and strip the trailing line marker.");
         Require(parsed.Skip(1).All(row => row.Credential == null), "Duplicates, malformed rows, empty passwords and invalid Base32 must not run.");
+        var extended = LoginImport.Parse("extended@example.test----fixture-password----" + Secret + "----https://mail.example.test/get/123----ignored-code", []);
+        Require(extended.Count == 1 && extended[0].Credential?.Password == "fixture-password" && extended[0].Credential?.Secret == Secret,
+            "Extended account/password/2FA/retrieval URL input must keep the first three credentials.");
+        foreach (var suffix in new[] { "----https://mail.example.test/get", "----https://mail.example.test/get----ignored-code" }) {
+            var row = LoginImport.Parse("url@example.test---- p----tail ----" + Secret + suffix, []).Single();
+            Require(row.Credential?.Password == " p----tail " && row.Credential.Secret == Secret,
+                "Retrieval URL input must preserve delimiters in literal passwords, with or without a retrieval code.");
+        }
+        Require(LoginImport.Parse("bad@example.test----password----BAD!----https://mail.example.test/get----" + Secret, []).Single().Credential == null,
+            "A retrieval code must never replace an invalid 2FA secret.");
         Require(!JsonSerializer.Serialize(parsed.Select(row => new { row.Line, row.Email, row.Status })).Contains("private-password-line"), "A malformed line must never be displayed as an email.");
         foreach (var value in new[] { "account_deactivated", "Your account has been disabled", "账号已封禁" }) Require(LoginPageErrors.Classify(value) == "accountDisabled", "Only explicit disabled messages classify as a suspension.");
         foreach (var value in new[] { "HTTP 403", "Forbidden", "verify you are human", "Network timeout", "invalid_grant" }) Require(LoginPageErrors.Classify(value) == null, "403, network errors and generic OAuth errors must never classify as a ban or TOTP error.");
@@ -88,6 +98,7 @@ internal static class BatchLoginChecks
     private static async Task BrowserAsync()
     {
         using var playwright = await Playwright.CreateAsync();
+        await GuestBrowserAsync(playwright);
         await using var browser = await playwright.Chromium.LaunchAsync(new() { Channel = "msedge", Headless = true });
         await using var context = await browser.NewContextAsync();
         await context.RouteAsync("**/*", route => route.FulfillAsync(new() { ContentType = "text/html", Body = "<html><body>fixture</body></html>" }));
@@ -184,5 +195,30 @@ internal static class BatchLoginChecks
             }
         }
         Console.WriteLine("PASS: real Edge with local fixtures: paced email/password/TOTP/consent, cancellation during pacing, auto-submitted TOTP recovery, manual email challenge recovery, explicit failures and bounded TOTP retry.");
+    }
+
+    private static async Task GuestBrowserAsync(IPlaywright playwright)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "switcher-guest-check-" + Guid.NewGuid());
+        SecureFiles.CreatePrivateDirectory(root);
+        try {
+            for (var attempt = 0; attempt < 2; attempt++) {
+                await using var context = await playwright.Chromium.LaunchPersistentContextAsync(root,
+                    AutomatedLoginBrowser.GuestLaunchOptions(new NetworkProxy(false)));
+                var page = context.Pages.FirstOrDefault() ?? await context.NewPageAsync();
+                await page.GotoAsync("chrome://version");
+                Require((await page.Locator("#command_line").InnerTextAsync()).Contains("--guest")
+                    && (await page.Locator("#profile_path").InnerTextAsync()).Contains("Guest Profile"),
+                    "Production browser launch must use the browser's guest identity.");
+                await context.RouteAsync("**/*", route => route.FulfillAsync(new() { ContentType = "text/html", Body = "<body>guest fixture</body>" }));
+                await page.GotoAsync("http://guest.example.test/fixture");
+                Require(await page.EvaluateAsync<string>("document.cookie") == "" && await page.EvaluateAsync<string?>("localStorage.getItem('fixture')") == null,
+                    "Each guest launch must start without cookies or local storage from a previous attempt.");
+                await page.EvaluateAsync("document.cookie = 'fixture=fixture-only; max-age=86400; path=/'");
+                await page.EvaluateAsync("localStorage.setItem('fixture', 'fixture-only')");
+                Require(await page.EvaluateAsync<string>("document.cookie") == "fixture=fixture-only", "Guest browser must accept session cookies needed by login.");
+            }
+        } finally { SecureFiles.DeleteOwnedDirectory(Path.GetTempPath(), root); }
+        Console.WriteLine("PASS: production guest browser launch, automation and cookie/local-storage isolation across attempts.");
     }
 }
